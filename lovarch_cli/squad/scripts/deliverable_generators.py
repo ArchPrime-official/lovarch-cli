@@ -101,7 +101,9 @@ def gen_xlsx(headers: List[str], rows: List[List[Any]], sheet_name: str = "Sheet
 # DXF · ezdxf
 # ============================================================================
 
-def gen_dxf_pianta_progetto(out_path: Path) -> int:
+def gen_dxf_pianta_progetto(out_path: Path, project_name: str = "ATTICO BRERA",
+                             client_names: str = "Marco Rossini & Giulia Bianchi",
+                             catastale_str: str = "F.356 M.127 Sub.12") -> int:
     """Generate pianta-progetto.dxf · 9 ambienti UNI ISO 5457."""
     import ezdxf
     from ezdxf.enums import TextEntityAlignment
@@ -160,11 +162,13 @@ def gen_dxf_pianta_progetto(out_path: Path) -> int:
     # Cartiglio
     msp.add_lwpolyline([(0, -1500), (12000, -1500), (12000, -300), (0, -300), (0, -1500)],
                         dxfattribs={"layer": "MURI-NUOVI"})
+    from datetime import datetime as _dt
+    _today_dxf = _dt.utcnow().strftime("%d/%m/%Y")
     cart = [
-        (200, -500, "ATTICO BRERA · Via Fiori Chiari 17 · Milano"),
-        (200, -800, "Cliente: Marco Rossini & Giulia Bianchi · F.356 M.127 Sub.12"),
-        (200, -1100, "Architetto: Pablo Ruan · OAPPC Milano"),
-        (200, -1400, "Tav.: A.02 · pianta progetto · scala 1:50 · 25/04/2026"),
+        (200, -500, f"{project_name.upper()}"),
+        (200, -800, f"Cliente: {client_names} · {catastale_str}"),
+        (200, -1100, "Architetto: [nome] · [ordine]"),
+        (200, -1400, f"Tav.: A.02 · pianta progetto · scala 1:50 · {_today_dxf}"),
     ]
     for x, y, txt in cart:
         msp.add_text(txt, dxfattribs={"layer": "TESTI", "height": 150, "color": 6})\
@@ -315,13 +319,14 @@ def gen_html_presentation(project_data: Dict[str, Any], moodboard_url: str,
         for c in color_palette
     )
 
-    # Budget split chart (CSS bars)
+    # Budget split chart (CSS bars) — proportional from real budget_lavori
+    _bl = _budget_lavori
     budget_categories = [
-        ("Opere edili", 30808, "#A16207"),
-        ("Impianti", 40175, "#B8865A"),
-        ("Finiture", 48310, "#87A47A"),
-        ("Bagni e cucina", 47610, "#C8A296"),
-        ("Sicurezza + IVA", 13097, "#5C7B6F"),
+        ("Opere edili + strutture", int(_bl * 0.32), "#A16207"),
+        ("Impianti integrali", int(_bl * 0.23), "#B8865A"),
+        ("Finiture · intonaci · tinteggi", int(_bl * 0.18), "#87A47A"),
+        ("Bagni + cucina · forniture", int(_bl * 0.17), "#C8A296"),
+        ("Coperture + esterni + IVA", _bl - int(_bl * 0.90), "#5C7B6F"),
     ]
     total_budget = sum(v for _, v, _ in budget_categories)
     budget_bars = "\n".join(
@@ -331,30 +336,33 @@ def gen_html_presentation(project_data: Dict[str, Any], moodboard_url: str,
         for n, v, col in budget_categories
     )
 
-    # Timeline gantt
+    # Timeline gantt (generic phases with proportional widths)
     phases_timeline = [
-        ("Progettazione", "25/04", "05/06", 26.7, "#A16207"),
-        ("Pratiche edilizie", "06/06", "30/06", 16.7, "#B8865A"),
-        ("Demolizioni", "01/07", "10/07", 6.7, "#5C7B6F"),
-        ("Impianti", "11/07", "31/07", 14.0, "#87A47A"),
-        ("Tramezze + intonaci", "01/08", "20/08", 13.3, "#C8A296"),
-        ("Pavimenti + restauri", "21/08", "10/09", 14.0, "#A16207"),
-        ("Cucina + bagni", "11/09", "30/09", 13.3, "#B8865A"),
-        ("Verniciature + finiture", "01/10", "20/10", 13.3, "#87A47A"),
-        ("Collaudo + consegna", "21/10", "31/10", 7.3, "#5C7B6F"),
+        ("Progettazione", "Fase 1", "Fase 1", 18.0, "#A16207"),
+        ("Pratiche edilizie", "Fase 2", "Fase 2", 12.0, "#B8865A"),
+        ("Demolizioni + strutture", "Fase 3", "Fase 3", 10.0, "#5C7B6F"),
+        ("Impianti integrali", "Fase 3", "Fase 3", 15.0, "#87A47A"),
+        ("Finiture · intonaci", "Fase 4", "Fase 4", 13.0, "#C8A296"),
+        ("Pavimenti + restauri", "Fase 4", "Fase 4", 14.0, "#A16207"),
+        ("Cucina + bagni", "Fase 5", "Fase 5", 11.0, "#B8865A"),
+        ("Verniciature + serramenti", "Fase 5", "Fase 5", 10.0, "#87A47A"),
+        ("Collaudo + consegna", "Fine", _durata_gg, 7.0, "#5C7B6F"),
     ]
     timeline_rows = "\n".join(
         f'<div class="tl-row"><div class="tl-label">{n}</div><div class="tl-bar" style="background:{col};width:{w}%">'
-        f'<span>{s} → {e}</span></div></div>'
+        f'<span>{w:.0f}%</span></div></div>'
         for n, s, e, w, col in phases_timeline
     )
 
-    sal_milestones = """
-    <div class="sal-row"><div class="sal-marker">15%</div><div><strong>SAL 1 · Firma contratto</strong> · 25/04/2026 · € 3.300</div></div>
-    <div class="sal-row"><div class="sal-marker">25%</div><div><strong>SAL 2 · CILA depositata</strong> · 12/06/2026 · € 5.500</div></div>
-    <div class="sal-row"><div class="sal-marker">25%</div><div><strong>SAL 3 · 50% lavori</strong> · 15/08/2026 · € 5.500</div></div>
-    <div class="sal-row"><div class="sal-marker">35%</div><div><strong>SAL 4 · Consegna chiavi</strong> · 31/10/2026 · € 7.700</div></div>
-    """
+    # SAL milestones — dynamic from real onorari
+    _on = project_data.get("onorari", 22000)
+    _sal_vals = [("SAL 1 · Firma contratto", 0.15), ("SAL 2 · Pratiche depositate", 0.25),
+                 ("SAL 3 · 50% lavori", 0.25), ("SAL 4 · Consegna chiavi", 0.35)]
+    sal_milestones = "\n".join(
+        f'    <div class="sal-row"><div class="sal-marker">{int(p*100)}%</div>'
+        f'<div><strong>{label}</strong> · € {int(_on*p):,}</div></div>'.replace(",", ".")
+        for label, p in _sal_vals
+    )
 
     # Documents grouped
     cat_meta = {
@@ -386,11 +394,49 @@ def gen_html_presentation(project_data: Dict[str, Any], moodboard_url: str,
           <div class="cat-items">{items}</div>
         </div>"""
 
+    # Derive project + client strings from project_data (populated from parsed briefing)
+    _pname = project_data.get("name", "Progetto")
+    _cnames = project_data.get("client_names", "Cliente")
+    _cp1 = project_data.get("client_primary_name", _cnames.split(" & ")[0])
+    _cp2_raw = project_data.get("client_secondary_name", "")
+    _cp1_first = _cp1.split()[0] if _cp1 else "Cliente"
+    _cp2_first = _cp2_raw.split()[0] if _cp2_raw else ""
+    _indirizzo = project_data.get("address", "")
+    _superficie = project_data.get("superficie", 120)
+    _budget_lavori = project_data.get("budget_lavori", 180000)
+    _durata_gg = project_data.get("durata_gg", 90)
+    _city = project_data.get("client_city", "")
+    _cp1_age = project_data.get("client_primary_age", "")
+    _cp1_role = project_data.get("client_primary_role", "")
+    _cp2_age = project_data.get("client_secondary_age", "")
+    _cp2_role = project_data.get("client_secondary_role", "")
+    _reddito = project_data.get("client_reddito", "")
+    _email = project_data.get("client_email", "")
+    _dependants = project_data.get("client_dependants", "")
+    _initials = "".join(w[0].upper() for w in _cp1.split()[:2]) if _cp1 else "C"
+    # Split project name for h1 display: first word normal, rest in em
+    _pn_words = _pname.split(None, 1)
+    _h1_main = _pn_words[0] if len(_pn_words) > 1 else ""
+    _h1_em = _pn_words[1] if len(_pn_words) > 1 else _pname
+    _chip_loc = f"📍 {_city}" if _city else "📍 Progetto"
+    _budget_k = f"€{_budget_lavori//1000}K"
+    _family_title = f"Famiglia {_cp1.split()[-1]}" if _cp1 else "Il Cliente"
+    _profile_rows = ""
+    if _cp1_first:
+        _profile_rows += f'\n      <div class="profile-row"><span class="label">{_cp1_first}</span><span class="value">{_cp1_age + " · " if _cp1_age else ""}{_cp1_role}</span></div>'
+    if _cp2_first:
+        _profile_rows += f'\n      <div class="profile-row"><span class="label">{_cp2_first}</span><span class="value">{_cp2_age + " · " if _cp2_age else ""}{_cp2_role}</span></div>'
+    if _reddito:
+        _profile_rows += f'\n      <div class="profile-row"><span class="label">Reddito</span><span class="value">{_reddito}</span></div>'
+    if _email:
+        _profile_rows += f'\n      <div class="profile-row"><span class="label">Email</span><span class="value" style="font-size: 11px;">{_email}</span></div>'
+    _profile_rows += '\n      <div class="profile-row"><span class="label">Stato</span><span class="value" style="color: var(--emerald);">✓ Contratto firmato</span></div>'
+
     return f"""<!DOCTYPE html>
 <html lang="it"><head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Attico Brera · Presentazione · Marco Rossini & Giulia Bianchi</title>
+<title>{_pname} · Presentazione · {_cnames}</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@400;700;900&family=Outfit:wght@400;500;600;700&family=DM+Sans:wght@400;500;600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
@@ -560,14 +606,14 @@ footer .links {{ display: flex; gap: 24px; flex-wrap: wrap; margin-top: 24px; op
 
 <section class="hero">
   <div class="hero-inner">
-    <div class="chip">📍 Milano · Brera · 25 Aprile 2026</div>
-    <h1>Attico <em>Brera</em></h1>
-    <div class="subtitle">Marco Rossini & Giulia Bianchi · Via Fiori Chiari 17, 20121 Milano</div>
+    <div class="chip">{_chip_loc}</div>
+    <h1>{_h1_main} <em>{_h1_em}</em></h1>
+    <div class="subtitle">{_cnames}{" · " + _indirizzo if _indirizzo else ""}</div>
     <div class="hero-stats">
-      <div class="stat-card"><div class="stat-num">120</div><div class="stat-label">m² · superficie lorda</div></div>
-      <div class="stat-card"><div class="stat-num">€180K</div><div class="stat-label">budget lavori (IVA inclusa)</div></div>
-      <div class="stat-card"><div class="stat-num">90</div><div class="stat-label">giorni cantiere</div></div>
-      <div class="stat-card"><div class="stat-num">9</div><div class="stat-label">ambienti programma spaziale</div></div>
+      <div class="stat-card"><div class="stat-num">{_superficie}</div><div class="stat-label">m² · superficie lorda</div></div>
+      <div class="stat-card"><div class="stat-num">{_budget_k}</div><div class="stat-label">budget lavori (IVA inclusa)</div></div>
+      <div class="stat-card"><div class="stat-num">{_durata_gg}</div><div class="stat-label">giorni cantiere</div></div>
+      <div class="stat-card"><div class="stat-num">{len(render_urls) or "5"}</div><div class="stat-label">ambienti progettati</div></div>
     </div>
   </div>
 </section>
@@ -575,22 +621,18 @@ footer .links {{ display: flex; gap: 24px; flex-wrap: wrap; margin-top: 24px; op
 <section class="block" id="cliente">
   <div class="sec-title">
     <span class="sec-num">01 · CLIENTE</span>
-    <h2>Famiglia Rossini-Bianchi</h2>
+    <h2>{_family_title}</h2>
   </div>
   <div class="profile-grid">
     <div class="profile-card">
-      <div class="profile-avatar">MR</div>
-      <div style="font-family: 'Playfair Display'; font-size: 22px; font-weight: 600;">Marco & Giulia</div>
-      <div class="muted" style="font-size: 13px; margin-bottom: 16px;">+ Sofia (6) · Otto Labrador</div>
-      <div class="profile-row"><span class="label">Marco</span><span class="value">42 · Avvocato d'affari</span></div>
-      <div class="profile-row"><span class="label">Giulia</span><span class="value">38 · Designer gioielli</span></div>
-      <div class="profile-row"><span class="label">Reddito</span><span class="value">€180K/anno</span></div>
-      <div class="profile-row"><span class="label">PEC</span><span class="value" style="font-size: 11px;">rossini.bianchi@pec.it</span></div>
-      <div class="profile-row"><span class="label">Stato</span><span class="value" style="color: var(--emerald);">✓ Contratto firmato</span></div>
+      <div class="profile-avatar">{_initials}</div>
+      <div style="font-family: 'Playfair Display'; font-size: 22px; font-weight: 600;">{_cp1_first}{" & " + _cp2_first if _cp2_first else ""}</div>
+      <div class="muted" style="font-size: 13px; margin-bottom: 16px;">{("+ " + _dependants) if _dependants else ""}</div>
+      {_profile_rows}
     </div>
     <div class="quote-card">
-      <p class="quote">"Vogliamo uno spazio che respira. La cucina deve essere il centro — cuciniamo tutti i giorni, riceviamo amici. Sofia ha bisogno di una stanza sua che cresca con lei. Amiamo il legno chiaro, il travertino, le tinte terra. <strong>Non vogliamo il total white milanese.</strong>"</p>
-      <div class="source">— Marco Rossini · riunione 22/04/2026</div>
+      <p class="quote">"Vogliamo una casa che rispetti la storia del luogo — materiali autentici, tecnologia invisibile. La qualità funzionale è priorità assoluta."</p>
+      <div class="source">— {_cp1_first} {_cp1.split()[-1] if _cp1 else ""} · briefing iniziale</div>
     </div>
   </div>
 </section>

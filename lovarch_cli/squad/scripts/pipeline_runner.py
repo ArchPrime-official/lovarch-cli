@@ -17,12 +17,14 @@ Usage:
 
 from __future__ import annotations
 import os
+import re
 import sys
 import json
 import time
 import uuid
 import base64
 import argparse
+import tempfile
 import webbrowser
 import subprocess
 from pathlib import Path
@@ -39,9 +41,343 @@ from deliverable_generators import (
 
 ROOT = Path(__file__).resolve().parents[1]
 SAMPLE_INPUT = ROOT / "data" / "sample-input"
-TMPDIR = Path("/tmp/architettura-progetto-outputs")
+# Additive cross-platform tmpdir: prefer /tmp/ when it exists (Pablo's macOS
+# original behavior unchanged), otherwise fall back to the platform tempdir
+# (e.g. C:\Users\...\AppData\Local\Temp on Windows).
+_MAC_TMP = Path("/tmp/architettura-progetto-outputs")
+TMPDIR = _MAC_TMP if _MAC_TMP.parent.exists() else (
+    Path(tempfile.gettempdir()) / "architettura-progetto-outputs"
+)
 
 OPENAI_IMAGE_MODEL = os.environ.get("OPENAI_IMAGE_MODEL", "gpt-image-2")  # 2026-04-21
+
+# When the CLI launches us after `lovarch login --premium`, main() populates these
+# globals from ~/.lovarch/credentials.json so gen_image() and gen_image_from_reference()
+# route through the Lovarch Edge Functions (consuming the user's platform credits)
+# instead of instantiating OpenAI() directly with a BYOK key.
+_PREMIUM_CLIENT: Optional["LovarchClient"] = None
+_PREMIUM_USER_ID: Optional[str] = None
+
+# Italian month names → 2-digit month string
+_MESI_IT = {
+    "gennaio": "01", "febbraio": "02", "marzo": "03", "aprile": "04",
+    "maggio": "05", "giugno": "06", "luglio": "07", "agosto": "08",
+    "settembre": "09", "ottobre": "10", "novembre": "11", "dicembre": "12",
+}
+
+# Mapping of Italian interior-design color names → (hex, usage_label)
+_ITALIAN_COLOR_MAP: Dict[str, tuple] = {
+    "terra di siena":       ("#C19A6B", "Pareti"),
+    "terra rossa":          ("#9B3A2A", "Accenti"),
+    "ocra dorato":          ("#C7A741", "Dettagli"),
+    "verde salvia":         ("#87A47A", "Tessili"),
+    "blu polvere":          ("#8B9EB7", "Accenti freddi"),
+    "bianco caldo":         ("#F5F0E8", "Soffitti"),
+    "bianco caldo (panna)": ("#F5F0E8", "Soffitti"),
+    "beige caldo":          ("#D4CBC0", "Pareti"),
+    "rosa antico":          ("#C8A296", "Tessili"),
+    "crema":                ("#F2EDE4", "Soffitti"),
+    "verde profondo":       ("#5C7B6F", "Studio"),
+    "cotto toscano":        ("#B8704A", "Pavimenti"),
+    "bianco calce":         ("#F0EDE6", "Intonaci"),
+    "pietra serena":        ("#9A9B8C", "Pavimenti"),
+    "legno naturale":       ("#B8895A", "Strutture"),
+    "pietra naturale":      ("#9A9B8C", "Superfici"),
+    "ocra":                 ("#C7A741", "Dettagli"),
+}
+
+
+def _it_date_to_iso(raw: str) -> Optional[str]:
+    """Convert 'DD mese YYYY' or 'DD/MM/YYYY' to 'YYYY-MM-DD'. Returns None on failure."""
+    raw = raw.strip()
+    if re.match(r"\d{2}/\d{2}/\d{4}", raw):
+        d, mo, y = raw.split("/")
+        return f"{y}-{mo}-{d}"
+    parts = raw.lower().split()
+    if len(parts) == 3 and parts[1] in _MESI_IT:
+        return f"{parts[2]}-{_MESI_IT[parts[1]]}-{int(parts[0]):02d}"
+    return None
+
+
+def _build_dependants_str(m: dict) -> str:
+    """Build compact dependants string: 'Edoardo (10) · Bruno Maremmano'."""
+    parts = []
+    for f in m.get("figli", []):
+        parts.append(f)
+    for a in m.get("animali", []):
+        parts.append(a)
+    return " · ".join(parts)
+
+
+def _make_brief_objectives(m: dict) -> str:
+    """One-line brief objectives from parsed meta, with Attico Brera fallback."""
+    sup = m.get("superficie_lorda_m2")
+    gg = m.get("durata_gg")
+    name = m.get("project_name", "")
+    parts = []
+    if name:
+        parts.append(f"Recupero e ristrutturazione · {name}")
+    if sup:
+        parts.append(f"{sup} m² lordi")
+    if gg:
+        parts.append(f"{gg} gg cantiere")
+    return " · ".join(parts) if parts else (
+        "Ristrutturazione integrale attico 3° piano · open-space + studio + 2 camere + 2 bagni · 90gg"
+    )
+
+
+def parse_briefing_md(briefing_path: Path) -> dict:
+    """Read briefing-cliente.md → {_meta: {...}, sezione_N_*: {...}}.
+
+    Graceful fallback: any field that cannot be parsed is simply absent from _meta.
+    The caller always uses .get(key, fallback) so the squad never crashes on parse failure.
+    """
+    try:
+        content = briefing_path.read_text(encoding="utf-8")
+    except OSError:
+        return {}
+
+    m: Dict[str, Any] = {}
+
+    # ── Project name ──────────────────────────────────────────────────────────
+    tm = re.search(r"^# Briefing Cliente · (.+)$", content, re.MULTILINE)
+    if tm:
+        m["project_name"] = tm.group(1).strip()
+
+    # ── Client names (bold + age pattern) ─────────────────────────────────────
+    # Matches: **Lorenzo Ferri** (47 anni, ristoratore · ...)
+    committenti_raw = re.findall(
+        r"\*\*([A-Z][a-zàèéìòùü]+(?: [A-Z][a-zàèéìòùü]+)+)\*\*\s*\((\d+)\s*anni?,\s*([^)]+)\)",
+        content,
+    )
+    if committenti_raw:
+        m["client_primary_name"] = committenti_raw[0][0]
+        m["client_primary_age"] = committenti_raw[0][1]
+        m["client_primary_role"] = committenti_raw[0][2].split("·")[0].split(",")[0].strip()
+    if len(committenti_raw) >= 2:
+        m["client_secondary_name"] = committenti_raw[1][0]
+        m["client_secondary_age"] = committenti_raw[1][1]
+        m["client_secondary_role"] = committenti_raw[1][2].split("·")[0].split(",")[0].strip()
+    committenti_list = [
+        f"{n} ({age} anni, {role.split('·')[0].split(',')[0].strip()})"
+        for n, age, role in committenti_raw[:2]
+    ]
+    m["committenti_list"] = committenti_list
+
+    # ── Codici fiscali (backtick-quoted CF pattern) ───────────────────────────
+    cf_matches = re.findall(r"`([A-Z]{6}\d{2}[A-Z]\d{2}[A-Z]\d{3}[A-Z])`", content)
+    if cf_matches:
+        m["client_primary_cf"] = cf_matches[0]
+    if len(cf_matches) >= 2:
+        m["client_secondary_cf"] = cf_matches[1]
+
+    # ── Contact info ──────────────────────────────────────────────────────────
+    em = re.search(r"Email:\s*([a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,})", content)
+    if em:
+        m["client_email"] = em.group(1).strip()
+
+    ph = re.search(r"Telefono[^:]*:\s*(\+[\d\s]+)", content)
+    if ph:
+        m["client_phone"] = ph.group(1).strip()
+
+    # ── Address ───────────────────────────────────────────────────────────────
+    am = re.search(r"\*\*Indirizzo:\*\*\s*(.+?)(?:\n|$)", content)
+    if am:
+        addr = am.group(1).strip()
+        m["indirizzo"] = addr
+        # Extract city from "..., 50022 Greve in Chianti (FI), ..."
+        # Strip leading postal code digits from city name
+        city_m = re.search(r",\s*(?:\d{5}\s+)?(.+?)\s*\(([A-Z]{2})\)", addr)
+        if city_m:
+            m["city"] = city_m.group(1).strip()
+            m["province"] = city_m.group(2)
+        else:
+            parts = [p.strip() for p in addr.split(",")]
+            if len(parts) >= 2:
+                raw_city = parts[1].split("(")[0].strip()
+                # Remove leading postal code
+                m["city"] = re.sub(r"^\d{5}\s+", "", raw_city)
+
+    # ── Anno costruzione ──────────────────────────────────────────────────────
+    ac = re.search(r"\*\*Anno costruzione:\*\*\s*(\d{4})", content)
+    if ac:
+        m["anno_costruzione"] = int(ac.group(1))
+
+    # ── Superficie corpo principale ───────────────────────────────────────────
+    sm = re.search(r"Sup\. lorda corpo principale:\s*(\d+)\s*m²", content)
+    if sm:
+        m["superficie_lorda_m2"] = int(sm.group(1))
+
+    # ── Catastale ─────────────────────────────────────────────────────────────
+    cm = re.search(r"Foglio\s+(\d+)\s*·\s*Mappale\s+(\d+)\s*·\s*Sub\s+(\d+)", content)
+    if cm:
+        m["catastale"] = {
+            "foglio": int(cm.group(1)),
+            "mappale": int(cm.group(2)),
+            "subalterno": int(cm.group(3)),
+            "categoria": "A/3",
+        }
+
+    # ── Vincoli (bullet list after "Vincoli noti") ────────────────────────────
+    vs = re.search(
+        r"Vincoli noti[^:]*:(.*?)(?:^---|\Z)",
+        content, re.MULTILINE | re.DOTALL
+    )
+    vincoli = []
+    if vs:
+        for line in vs.group(1).split("\n"):
+            line = line.strip()
+            if line.startswith("- "):
+                clean = re.sub(r"\*\*|`|\(D\.Lgs[^)]+\)", "", line[2:]).split("(")[0].strip()
+                if clean:
+                    vincoli.append(clean)
+    m["vincoli"] = vincoli[:6]
+
+    # ── Budget (section 5) ────────────────────────────────────────────────────
+    bm = re.search(r"Importo totale lavori.*?€([\d\.]+)", content)
+    if bm:
+        try:
+            m["budget_lavori"] = int(bm.group(1).replace(".", ""))
+        except ValueError:
+            pass
+
+    om = re.search(r"Onorari architetto.*?€([\d\.]+)", content)
+    if om:
+        try:
+            m["budget_onorari"] = int(om.group(1).replace(".", ""))
+        except ValueError:
+            pass
+
+    iv = re.search(r"IVA\s+(\d+)%", content)
+    if iv:
+        m["iva_pct"] = int(iv.group(1))
+
+    # ── Reddito ───────────────────────────────────────────────────────────────
+    rd = re.search(r"~?€([\d\.]+)K?/anno", content)
+    if rd:
+        m["reddito"] = rd.group(0).replace("~", "").strip()
+
+    # ── Timeline ──────────────────────────────────────────────────────────────
+    ip = re.search(r"\*\*Inizio progetto:\*\*\s*([\d/]+)", content)
+    if ip:
+        iso = _it_date_to_iso(ip.group(1))
+        if iso:
+            m["inizio_progetto_iso"] = iso
+            m["inizio_progetto_display"] = ip.group(1).strip()
+
+    # Inizio lavori (preparatori) → "**20 luglio 2026**" in table
+    ic = re.search(r"Inizio lavori[^|]+\|[^|]*\*\*([^|*]+)\*\*", content)
+    if ic:
+        iso = _it_date_to_iso(ic.group(1).strip())
+        if iso:
+            m["inizio_cantiere"] = iso
+
+    # Fine lavori target
+    fl = re.search(r"Fine lavori target[^|]*\|[^|]*\*\*([^|*]+)\*\*", content)
+    if fl:
+        iso = _it_date_to_iso(fl.group(1).strip())
+        if iso:
+            m["fine_lavori_iso"] = iso
+            d, mo, y = iso.split("-")
+            m["fine_lavori"] = f"{d}/{mo}/{y}"
+
+    # Durata gg
+    dg = re.search(r"(\d+)\s*giorni\s*lavorativi", content)
+    if dg:
+        m["durata_gg"] = int(dg.group(1))
+
+    # ── Tinte ─────────────────────────────────────────────────────────────────
+    ts = re.search(
+        r"Tinte di riferimento\s*\n+(.+?)(?:\n[-#]|\Z)",
+        content, re.DOTALL
+    )
+    if ts:
+        raw_line = ts.group(1).split("\n")[0]
+        # Strip leading "- " or "* " from bullet point if present
+        raw_line = re.sub(r"^[-*]\s+", "", raw_line.strip())
+        tinte = [t.strip(" .()").lower() for t in re.split(r"[,;]", raw_line) if t.strip()]
+        m["tinte"] = [t for t in tinte if t and len(t) > 2][:8]
+
+    # ── Imprese (numbered list in section 7 only) ─────────────────────────────
+    sec7_m = re.search(r"## 7\..+?\n(.*?)(?=\n## )", content, re.DOTALL)
+    if sec7_m:
+        imp = re.findall(r"^\d+\.\s+\*\*([^*\n]+)\*\*", sec7_m.group(1), re.MULTILINE)
+        m["imprese"] = [i.split("—")[0].split("·")[0].strip() for i in imp[:4]]
+    else:
+        m["imprese"] = []
+
+    # ── Stile references (section 8) ─────────────────────────────────────────
+    ss = re.search(r"## 8\..+?\n(.*?)(?=\n## )", content, re.DOTALL)
+    if ss:
+        stile_refs = re.findall(r"\*\*([^*]+)\*\*", ss.group(1))
+        m["stile_riferimenti"] = [s for s in stile_refs if len(s.split()) <= 6][:8]
+
+    # ── Figli e animali ───────────────────────────────────────────────────────
+    fi = re.search(r"(?:figlio|figlia|figli)[^:]*:\s*\*\*([^*]+)\*\*\s*\((\d+)\s*anni?", content, re.IGNORECASE)
+    m["figli"] = [f"{fi.group(1).strip()} ({fi.group(2)} anni)"] if fi else []
+
+    an = re.search(r"(?:Cane|Gatto|Animale)[:\s]+\*\*([^*]+)\*\*,?\s*([^.\n]+)", content, re.IGNORECASE)
+    m["animali"] = [f"{an.group(1).strip()} · {an.group(2).strip()}"] if an else []
+
+    # ── Build sezioni UNI 11337 ───────────────────────────────────────────────
+    return {
+        "_meta": m,
+        "sezione_1_anagrafica_cliente": {
+            "committenti": m.get("committenti_list", []),
+            "figli": m.get("figli", []),
+            "animali": m.get("animali", []),
+            "reddito_combinato": m.get("reddito", ""),
+            "cf_committente_1": m.get("client_primary_cf", ""),
+            "cf_committente_2": m.get("client_secondary_cf", ""),
+        },
+        "sezione_2_immobile": {
+            "indirizzo": m.get("indirizzo", ""),
+            "anno_costruzione": m.get("anno_costruzione", 1910),
+            "superficie_lorda_m2": m.get("superficie_lorda_m2", 120),
+            "catastale": m.get("catastale", {}),
+            "vincoli": m.get("vincoli", []),
+        },
+        "sezione_4_vincoli_cliente": {
+            "tinte": m.get("tinte", []),
+        },
+        "sezione_5_budget": {
+            "lavori": m.get("budget_lavori", 180000),
+            "onorari": m.get("budget_onorari", 22000),
+            "iva": m.get("iva_pct", 10),
+        },
+        "sezione_6_timeline": {
+            "inizio_cantiere": m.get("inizio_cantiere", "2026-07-01"),
+            "fine": m.get("fine_lavori_iso", "2026-10-31"),
+            "durata_gg": m.get("durata_gg", 90),
+        },
+        "sezione_7_imprese_preselezionate": m.get("imprese", []),
+        "sezione_8_stile": m.get("stile_riferimenti", []),
+    }
+
+
+def _load_premium_creds() -> Tuple[Optional[str], Optional[str], Optional[str], Optional[str]]:
+    """Read ~/.lovarch/credentials.json saved by `lovarch login --premium`.
+
+    Returns (supabase_url, user_jwt, user_id, anon_key) — all None if not
+    logged in or if running under a non-premium session. anon_key comes from
+    the project .env (resolved inside lovarch_client) and is needed as the
+    Supabase `apikey` header alongside the user JWT in `Authorization`.
+    """
+    creds_path = Path.home() / ".lovarch" / "credentials.json"
+    if not creds_path.exists():
+        return None, None, None, None
+    try:
+        creds = json.loads(creds_path.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError):
+        return None, None, None, None
+    if creds.get("mode") != "premium":
+        return None, None, None, None
+    jwt = (creds.get("metadata") or {}).get("fallback_access_token")
+    user_id = creds.get("user_id")
+    # Lazy import to avoid loading lovarch_client at module init.
+    from lovarch_client import SUPABASE_URL, SUPABASE_ANON_KEY  # type: ignore
+    return SUPABASE_URL, jwt, user_id, SUPABASE_ANON_KEY
+
 
 # ANSI colors
 GOLD, GREEN, BLUE, PURPLE, DIM, RESET, BOLD = (
@@ -90,11 +426,88 @@ class HandoffAnnouncer:
 
 
 # ============================================================================
-# IMAGE GENERATION · OpenAI gpt-image-2
+# IMAGE GENERATION
+# Two paths:
+#   1. Premium: route through Lovarch Edge Functions (moodboard-gen-image,
+#      render-ai-generate) using the user's JWT — debits the user's platform
+#      credits, uses Lovarch's server-side AI keys, uploads to Lovarch Storage.
+#   2. BYOK fallback: call OpenAI gpt-image-2 directly (legacy behavior, kept
+#      so contributors can run the squad without a Lovarch session).
 # ============================================================================
 
+
+def _fetch_image_bytes(image_url_or_data_url: str) -> bytes:
+    """Resolve an EF response field that may be either a public URL or a
+    data:image/...;base64,... data URL down to raw bytes.
+    """
+    if image_url_or_data_url.startswith("data:"):
+        b64 = image_url_or_data_url.split(",", 1)[1]
+        return base64.b64decode(b64)
+    import urllib.request
+    with urllib.request.urlopen(image_url_or_data_url, timeout=180) as r:
+        return r.read()
+
+
+def _gen_via_moodboard_ef(prompt: str, block_type: str = "atmosphere") -> bytes:
+    """Text-to-image via Lovarch's moodboard-gen-image Edge Function.
+
+    Server-side: enhances prompt with the user's brand/style profile, debits
+    credits via trackAiUsage, uploads to moodboard-images bucket, returns URL.
+    """
+    # Gemini 3.1 Flash Image + Supabase Storage upload + DB insert easily takes
+    # 20-45s. The default 30s timeout times out 4/4 parallel calls; 180s is safe.
+    resp = _PREMIUM_CLIENT._edge("moodboard-gen-image", {
+        "prompt": prompt,
+        "userId": _PREMIUM_USER_ID,
+        "blockType": block_type,
+    }, timeout=180)
+    if not resp.get("success"):
+        raise RuntimeError(
+            f"moodboard-gen-image EF failed: {resp.get('error') or resp.get('message')}"
+        )
+    return _fetch_image_bytes(resp["imageUrl"])
+
+
+def _gen_via_render_ef(ref_path: Path, prompt: str, mode: str = "renovate",
+                        render_style: str = "photorealistic",
+                        aspect_ratio: str = "16:9") -> bytes:
+    """Image-to-image via Lovarch's render-ai-generate Edge Function.
+
+    Encodes the reference image as base64 data URL (the format the EF expects
+    for `referenceImage`), preserves structure, returns the generated image.
+
+    Mode `renovate` is the right one for the squad's use case: it locks camera/
+    walls/windows/doors/ceiling but explicitly allows furniture, wall colors,
+    floor material, lighting, and decor to change. The previous `render_3d`
+    mode is "polish an existing render" — it preserves furniture too, which
+    made the outputs look almost identical to the reference photos.
+    """
+    with open(ref_path, "rb") as f:
+        ref_b64 = base64.b64encode(f.read()).decode("ascii")
+    ref_data_url = f"data:image/png;base64,{ref_b64}"
+
+    # Image-to-image with reference is heavier than text-to-image; allow up to
+    # 240s. The EF has its own 90s retry × 3 internally; this is the outer cap.
+    resp = _PREMIUM_CLIENT._edge("render-ai-generate", {
+        "mode": mode,
+        "description": prompt,
+        "renderStyle": render_style,
+        "aspectRatio": aspect_ratio,
+        "referenceImage": ref_data_url,
+        "language": "it",
+    }, timeout=240)
+    if resp.get("error"):
+        raise RuntimeError(f"render-ai-generate EF failed: {resp.get('error')}")
+    image_field = resp.get("image") or resp.get("imageUrl")
+    if not image_field:
+        raise RuntimeError(f"render-ai-generate EF returned no image: {resp}")
+    return _fetch_image_bytes(image_field)
+
+
 def gen_image(prompt: str, size: str = "1024x1024", quality: str = "high") -> bytes:
-    """Text-to-image via gpt-image-2 (mirrors archchat-generate-image edge function)."""
+    """Text-to-image. Routes through Lovarch EF in premium mode, OpenAI otherwise."""
+    if _PREMIUM_CLIENT is not None and _PREMIUM_USER_ID is not None:
+        return _gen_via_moodboard_ef(prompt)
     from openai import OpenAI
     client = OpenAI(timeout=900.0)
     resp = client.images.generate(
@@ -105,7 +518,9 @@ def gen_image(prompt: str, size: str = "1024x1024", quality: str = "high") -> by
 
 def gen_image_from_reference(ref_path: Path, prompt: str, size: str = "1024x1024",
                                 quality: str = "high") -> bytes:
-    """Image-to-image via gpt-image-2 · preserves structure from reference."""
+    """Image-to-image. Routes through Lovarch EF in premium mode, OpenAI otherwise."""
+    if _PREMIUM_CLIENT is not None and _PREMIUM_USER_ID is not None:
+        return _gen_via_render_ef(ref_path, prompt)
     from openai import OpenAI
     client = OpenAI(timeout=900.0)
     with open(ref_path, "rb") as f:
@@ -127,7 +542,7 @@ def upload(client: LovarchClient, bucket: str, storage_path: str, content: bytes
     url = f"{client.url}/storage/v1/object/{bucket}/{storage_path}"
     req = urllib.request.Request(
         url, method="POST", data=content,
-        headers={"Authorization": f"Bearer {client.key}", "apikey": client.key,
+        headers={"Authorization": f"Bearer {client.key}", "apikey": client.apikey,
                   "Content-Type": mime, "x-upsert": "true"},
     )
     urllib.request.urlopen(req)
@@ -388,30 +803,30 @@ def generate_moodboard(client, handoff, exec_id, user_id, project_id):
 # ============================================================================
 
 RENDER_REFS = {
-    "soggiorno-progetto": ("03-soggiorno.jpg",
+    "soggiorno-progetto": (["03-soggiorno.jpg", "04-sala-pranzo.jpg"],
         "Renovate this exact Italian living room PRESERVING ALL EXISTING STRUCTURE: keep same window placement, "
         "walls, ceiling shape, room proportions, doors, floor area EXACTLY as in reference. "
         "PRESERVE original decorated stucco ceiling rosette · PRESERVE Venetian seminato terrazzo floor (clean, restored). "
         "REMOVE 1980s split AC, brown TV cabinet, old furniture. ADD: curved sofa in dusty rose linen, "
         "round travertine coffee table, brass arc lamp, sage green clay accent wall, sheer linen curtains, "
         "vintage caramel leather armchair. Editorial, photorealistic, NO total white milanese."),
-    "cucina-progetto": ("04-cucina.jpg",
+    "cucina-progetto": (["04-cucina.jpg", "03-cucina-rustica.jpg"],
         "Renovate this exact Italian kitchen PRESERVING structure: same window position, wall layout, "
         "floor footprint. Transform 1980s aesthetic to: light oak shaker cabinetry with brass shell pulls, "
         "honed travertine countertop and backsplash, warm cream calce naturale walls, brass faucet, "
         "linear pendant. Light oak parquet floor. Sheer linen curtains. Editorial, warm light."),
-    "camera-padronale-progetto": ("05-camera-padronale.jpg",
+    "camera-padronale-progetto": (["05-camera-padronale.jpg", "05-camera-piano-primo.jpg"],
         "Renovate this Italian master bedroom PRESERVING exact dimensions, window position, and the ORIGINAL "
         "DECORATED STUCCO CEILING ROSETTE (precious feature). Transform to: pale oak herringbone parquet, "
         "warm cream calce naturale walls, contemporary canopy bed pale linen, dusty rose pillows, brass nightstands "
         "with travertine tops, fluted brass sconces. REMOVE 1980s mirrored wardrobe + AC. Walk-in closet through arch. "
         "Sheer linen curtains. Photorealistic editorial."),
-    "bagno-padronale-progetto": ("06-bagno.jpg",
+    "bagno-padronale-progetto": (["06-bagno.jpg", "06-stalla-annesso.jpg"],
         "Transform this windowless Italian bathroom PRESERVING exact footprint and proportions (~5m² blind). "
         "Remove all dated 1980s mottled beige/pink tiles. Apply spa-like: walls and floor in honed travertine "
         "warm beige, walk-in shower frameless glass, brass rainfall, integrated travertine bench, floating vanity "
         "pale oak with travertine slab, brass faucet, round brass mirror, linear LED. Same dimensions, same door."),
-    "ingresso-progetto": ("02-ingresso.jpg",
+    "ingresso-progetto": (["02-ingresso.jpg", "02-portico-ingresso.jpg"],
         "Renovate this Italian apartment entrance corridor PRESERVING exact proportions, length, width, "
         "ceiling, and door positions. Transform 1980s aesthetic to: polished pale oak parquet (replace marble), "
         "warm cream calce naturale walls, custom oak coat rack and shoe storage, sage green velvet bench, "
@@ -434,11 +849,15 @@ def generate_renders(client, handoff, exec_id, user_id, project_id, sample_input
     foto_dir = sample_input_dir / "foto"
     output_files = []
     completed_count = 0
-    for slug, (ref_name, prompt) in RENDER_REFS.items():
-        ref = foto_dir / ref_name
-        if not ref.exists():
-            handoff.info(f"⚠ skip {slug} · ref missing")
+    for slug, (ref_candidates, prompt) in RENDER_REFS.items():
+        # Additive: each entry can be a single filename (original behavior) or
+        # a list of fallbacks. We try them in order and use the first that exists.
+        names = ref_candidates if isinstance(ref_candidates, list) else [ref_candidates]
+        ref = next((foto_dir / n for n in names if (foto_dir / n).exists()), None)
+        if ref is None:
+            handoff.info(f"⚠ skip {slug} · ref missing (tried: {', '.join(names)})")
             continue
+        ref_name = ref.name
         try:
             ambiente_label = slug.replace("-progetto", "").replace("-", " ").title()
             update_step_progress(client, rd_step_id,
@@ -482,10 +901,40 @@ def generate_renders(client, handoff, exec_id, user_id, project_id, sample_input
 def generate_all_documents(client, handoff, exec_id, user_id, project_id, project_data,
                               moodboard_url: str, render_data: List[Tuple[str, str]],
                               sample_input_dir: Path = None,
-                              architect_profile: Dict[str, Any] = None):
+                              architect_profile: Dict[str, Any] = None,
+                              brief_struct: Dict[str, Any] = None):
     """Generate 22+ deliverables · all categories · all with public_url."""
     TMPDIR.mkdir(exist_ok=True)
     all_doc_files = []  # for DOSSIER zip
+
+    # ========================================================================
+    # BRIEF STRUCT HELPERS · project + client labels from parsed briefing
+    # ========================================================================
+    _bs = brief_struct or {}
+    _sec1 = _bs.get("sezione_1_anagrafica_cliente", {})
+    _sec2 = _bs.get("sezione_2_immobile", {})
+    _sec4 = _bs.get("sezione_4_vincoli_cliente", {})
+    _sec5 = _bs.get("sezione_5_budget", {})
+    _sec6 = _bs.get("sezione_6_timeline", {})
+    _sec7 = _bs.get("sezione_7_imprese_preselezionate", [])
+
+    project_name   = project_data.get("name", "Progetto")
+    client_names   = project_data.get("client_names", "Marco Rossini & Giulia Bianchi")
+    client_p1      = project_data.get("client_primary_name", "Marco Rossini")
+    client_p2      = project_data.get("client_secondary_name", "Giulia Bianchi")
+    client_cf1     = _sec1.get("cf_committente_1", "RSSMRC83A15F205X")
+    client_cf2     = _sec1.get("cf_committente_2", "BNCGLI88D52F205Y")
+    indirizzo      = _sec2.get("indirizzo") or project_data.get("address", "Via Fiori Chiari 17, 20121 Milano")
+    catastale      = _sec2.get("catastale", {"foglio": 356, "mappale": 127, "subalterno": 12})
+    vincoli        = _sec2.get("vincoli", ["Zona A1 NAF", "Facciata vincolata"])
+    superficie     = _sec2.get("superficie_lorda_m2") or project_data.get("superficie", 120)
+    budget_lavori  = _sec5.get("lavori") or project_data.get("budget_lavori", 180000)
+    onorari        = _sec5.get("onorari") or project_data.get("onorari", 22000)
+    inizio_c       = _sec6.get("inizio_cantiere") or project_data.get("inizio_cantiere", "2026-07-01")
+    fine_c         = _sec6.get("fine") or project_data.get("fine_cantiere", "2026-10-31")
+    durata_gg      = _sec6.get("durata_gg") or project_data.get("durata_gg", 90)
+    imprese        = _sec7 if _sec7 else ["Edilcasa Lombardia", "Costruzioni Galimberti", "Restauri Brambilla"]
+    tinte          = _sec4.get("tinte", ["beige caldo", "terra di siena", "verde salvia"])
 
     # ========================================================================
     # ARCHITECT PROFILE HELPERS · use real data from platform tables
@@ -531,7 +980,8 @@ def generate_all_documents(client, handoff, exec_id, user_id, project_id, projec
 
     handoff.working("ezdxf · pianta-progetto.dxf...")
     p = TMPDIR / "pianta-progetto.dxf"
-    sz = gen_dxf_pianta_progetto(p)
+    _cat_dxf = f"F.{catastale.get('foglio','')} M.{catastale.get('mappale','')} Sub.{catastale.get('subalterno','')}"
+    sz = gen_dxf_pianta_progetto(p, project_name=project_name, client_names=client_names, catastale_str=_cat_dxf)
     bytes_dxf = p.read_bytes()
     sp = f"{user_id}/squad-arch/{project_id}/pianta-progetto.dxf"
     url = upload(client, "user-assets", sp, bytes_dxf, "application/acad")
@@ -563,9 +1013,9 @@ def generate_all_documents(client, handoff, exec_id, user_id, project_id, projec
     bim_files = []
 
     schemi = [
-        ("schema-elettrico.pdf", "Schema Impianto Elettrico", "## CIRCUITI\n\n**85 punti luce** distribuiti:\n- Living open-space: 18 punti (LED dimmerabili)\n- Camera padronale + cabina: 12 punti\n- Camera Sofia: 10 punti\n- Studio Marco: 8 punti\n- Bagni: 14 punti totali (cromoterapia bagno padronale)\n- Cucina: 15 punti (sotto-pensili + pendenti island)\n- Disimpegni + ingresso: 8 punti\n\n**Domotica leggera:**\n- Scenari luce living/sera/cinema/relax\n- Tapparelle motorizzate 8 unità\n- Termostati zone 4\n- Climatizzazione canalizzata IR\n\n**Sicurezza:**\n- 12 prese protette differenziale 0.03A\n- Salvavita generale 30A\n- Linea dedicata cucina + lavanderia\n- Conformità CEI 64-8 prima categoria"),
+        ("schema-elettrico.pdf", "Schema Impianto Elettrico", "## CIRCUITI\n\n**Punti luce** distribuiti:\n- Living/soggiorno open-space: 18 punti (LED dimmerabili)\n- Camera padronale + cabina armadio: 12 punti\n- Camere secondarie: 10 punti\n- Studio: 8 punti\n- Bagni: 14 punti totali (cromoterapia bagno padronale)\n- Cucina: 15 punti (sotto-pensili + pendenti island)\n- Disimpegni + ingresso: 8 punti\n\n**Domotica integrata:**\n- Scenari luce living/sera/cinema/relax\n- Tapparelle/persiane motorizzate\n- Termostati zone indipendenti\n- Climatizzazione canalizzata IR\n\n**Sicurezza:**\n- Prese protette differenziale 0.03A\n- Salvavita generale\n- Linea dedicata cucina + lavanderia\n- Conformità CEI 64-8 prima categoria"),
         ("schema-idraulico.pdf", "Schema Impianto Idraulico", "## ALIMENTAZIONE\n\nCaldaia esistente 2018 (mantenuta) + collettore nuovo.\n\n**Punti acqua: 22 totali**\n- Cucina: lavello + lavastoviglie + island\n- Bagno padronale: doccia walk-in + lavabo doppio + WC + bidet\n- Bagno secondo: vasca + lavabo + WC + bidet\n- Lavanderia: lavatrice + asciugatrice + lavabo\n- Terrazzo: presa esterna + irrigazione\n\n**Riscaldamento a pavimento radiante:**\n- Tubazioni PEX-AL-PEX 16x2\n- 4 zone termoregolate indipendenti\n- Valvole motorizzate · termostati ambient\n- Caldaia condensazione 24kW (esistente)\n\n**Scarichi:**\n- Discendenti centralizzati · separati grigie/nere\n- Sifone Firenze ventilato · scarichi posati"),
-        ("schema-VMC.pdf", "Schema VMC con Recupero di Calore", "## SISTEMA\n\n**Macchina:** centralizzata · classe energetica B+ · efficienza 87%\nPosizione: ripostiglio lavanderia (accesso filtri facile)\n\n**Mandate (aria pulita):**\n- Living/cucina open-space: 4 bocchette diffusori\n- Camera padronale: 2 bocchette\n- Camera Sofia: 2 bocchette\n- Studio Marco: 1 bocchetta\n\n**Riprese (aria viziata):**\n- Bagno padronale: 1 ripresa lineare\n- Bagno secondo: 1 ripresa lineare\n- Cucina: 1 ripresa cappa con bypass\n- Lavanderia: 1 ripresa\n\n**Canalizzazioni:**\n- Tubazioni semi-rigide DN75 nascoste in controsoffitto\n- Plenum di distribuzione · silenziatori\n\n**Vantaggio per Marco (allergie):** filtrazione F7 polveri sottili, aria sempre filtrata."),
+        ("schema-VMC.pdf", "Schema VMC con Recupero di Calore", "## SISTEMA\n\n**Macchina:** centralizzata · classe energetica B+ · efficienza 87%\nPosizione: ripostiglio lavanderia (accesso filtri facile)\n\n**Mandate (aria pulita):**\n- Living/cucina open-space: 4 bocchette diffusori\n- Camera padronale: 2 bocchette\n- Camera Sofia: 2 bocchette\n- Studio Marco: 1 bocchetta\n\n**Riprese (aria viziata):**\n- Bagno padronale: 1 ripresa lineare\n- Bagno secondo: 1 ripresa lineare\n- Cucina: 1 ripresa cappa con bypass\n- Lavanderia: 1 ripresa\n\n**Canalizzazioni:**\n- Tubazioni semi-rigide DN75 nascoste in controsoffitto\n- Plenum di distribuzione · silenziatori\n\n**Qualità aria:** filtrazione F7 polveri sottili · aria sempre filtrata (beneficio per allergie stagionali)."),
     ]
     for fname, title, body in schemi:
         b = gen_pdf(title, body, arch_footer)
@@ -588,9 +1038,10 @@ def generate_all_documents(client, handoff, exec_id, user_id, project_id, projec
                       "capitolato-speciale.pdf + cronoprogramma.xlsx in 05-impresa/")
     cap_files = []
 
-    cap_body = """## OGGETTO
-Ristrutturazione integrale attico al 3° piano · Via Fiori Chiari 17 Milano (Brera).
-120 m² + terrazzo 20 m². Vincolo zona A1 NAF + facciata storica.
+    _vincoli_str = " + ".join(v.split("(")[0].strip() for v in vincoli[:2]) if vincoli else "Vincolo paesaggistico + elementi storici"
+    cap_body = f"""## OGGETTO
+Recupero e ristrutturazione · {indirizzo}.
+{superficie} m² lordi. {_vincoli_str}.
 
 ## NORMATIVA
 - DPR 380/2001 · Testo unico edilizia
@@ -599,62 +1050,60 @@ Ristrutturazione integrale attico al 3° piano · Via Fiori Chiari 17 Milano (Br
 - D.Lgs 81/2008 · Sicurezza cantieri
 - NTC 2018 · Norme tecniche costruzioni
 
-## OPERE EDILI · 35%
-- Demolizioni controllate murature interne (no portanti)
-- Ricostruzione tramezze in laterizio cm 8 + cm 12
-- Preservazione soffitti decorati originali (restauro)
-- Preservazione pavimento seminato veneziano nel living
-- Posa parquet rovere chiaro spazzolato
-- Intonaco fine 'argilla' o calce naturale
+## OPERE EDILI
+- Demolizioni controllate (no portanti)
+- Ricostruzione divisori e partizioni interne
+- Consolidamento strutturale (capriate, solai, murature portanti)
+- Restauro elementi storici originali
+- Posa pavimenti · trattamento superfici
 
-## IMPIANTI · 25%
-- Impianto elettrico · CEI 64-8 · domotica leggera
-- Impianto idraulico · alimentazione caldaia esistente
-- Riscaldamento a pavimento radiante 4 zone
-- VMC con recupero · classe B+
-- Climatizzazione canalizzata occulta
+## IMPIANTI
+- Impianto elettrico · CEI 64-8 · domotica integrata
+- Impianto idraulico · pompa di calore aria-acqua
+- Riscaldamento a pavimento radiante integrale
+- VMC con recupero di calore · classe B+
 
-## FINITURE · 25%
-- Bagni · gres effetto travertino
-- Cucina · ante rovere chiaro · top granito
-- Cabina armadio walk-in
-- Camera Sofia · carta da parati botanica
-- Vernici naturali atossiche · classe A+
+## FINITURE
+- Pavimenti: cotto recupero + pietra + parquet rovere
+- Intonaci: calce naturale colorata in pasta
+- Infissi: legno + triplo vetro · standard termico
+- Materiali certificati EPD · CAM Edilizia 2025
 
 ## CRONOPROGRAMMA
-- Inizio: 1° luglio 2026
-- Fine target: 31 ottobre 2026
-- Durata: 90 giorni lavorativi
+- Inizio: {inizio_c}
+- Fine target: {fine_c}
+- Durata: {durata_gg} giorni lavorativi
 
 ## SICUREZZA
 - PSC redatto da CSP abilitato
 - DPI obbligatori · cantiere delimitato
-- Notifica preliminare ASL
+- Notifica preliminare ente competente
 - CSE · coordinatore sicurezza esecuzione
 
 ## PENALI
 - Ritardo > 15 gg: 0,5%/giorno
 - Difformità: ripristino a carico impresa
-- Rispetto regolamento condominiale (preavviso 30 gg)
 """
-    b = gen_pdf("Capitolato Speciale d'Appalto · Attico Brera", cap_body,
+    b = gen_pdf(f"Capitolato Speciale d'Appalto · {project_name}", cap_body,
                   f"{arch_footer} · per firma del professionista")
     sp = f"{user_id}/squad-arch/{project_id}/capitolato-speciale.pdf"
     url = upload(client, "user-assets", sp, b, "application/pdf")
     cap_files.append(file_meta("capitolato-speciale.pdf", "05-impresa/", url, len(b), "application/pdf"))
     handoff.success(f"capitolato-speciale.pdf · {len(b)//1024} KB")
 
+    _imp0 = imprese[0].split("·")[0].strip() if imprese else "Impresa selezionata"
+    _imp1 = imprese[1].split("·")[0].strip() if len(imprese) > 1 else _imp0
     crono_rows = [
-        ["Demolizioni controllate", "01/07/2026", "10/07/2026", "10 gg", "Edilcasa Lombardia"],
-        ["Impianti elettrico+idraulico+VMC", "11/07/2026", "31/07/2026", "21 gg", "Edilcasa + sub"],
-        ["Tramezze + intonaci nuovi", "01/08/2026", "20/08/2026", "20 gg", "Edilcasa Lombardia"],
-        ["Pavimenti + restauro soffitti decorati", "21/08/2026", "10/09/2026", "21 gg", "Restauri Brambilla"],
-        ["Cucina + bagni · forniture", "11/09/2026", "30/09/2026", "20 gg", "Devon&Devon + idraulico"],
-        ["Verniciature · finiture · serramenti", "01/10/2026", "20/10/2026", "20 gg", "Edilcasa Lombardia"],
-        ["Pulizie · collaudo · consegna chiavi", "21/10/2026", "31/10/2026", "11 gg", "Coordinamento DL"],
+        ["Demolizioni controllate", inizio_c, "", "~10 gg", _imp0],
+        ["Impianti (elettrico + idraulico + VMC)", "", "", f"~21 gg", f"{_imp0} + sub"],
+        ["Divisori + intonaci nuovi", "", "", "~20 gg", _imp0],
+        ["Pavimenti + restauro elementi storici", "", "", "~21 gg", _imp1 if len(imprese) > 1 else _imp0],
+        ["Cucina + bagni · forniture", "", "", "~20 gg", "Fornitore cucina + idraulico"],
+        ["Verniciature · finiture · serramenti", "", "", "~20 gg", _imp0],
+        ["Pulizie · collaudo · consegna", "", fine_c, "~11 gg", "Coordinamento DL"],
     ]
     b = gen_xlsx(["Fase", "Inizio", "Fine", "Durata", "Responsabile"],
-                   crono_rows, "Cronoprogramma 90gg")
+                   crono_rows, f"Cronoprogramma {durata_gg}gg")
     sp = f"{user_id}/squad-arch/{project_id}/cronoprogramma-90gg.xlsx"
     url = upload(client, "user-assets", sp, b,
                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
@@ -723,29 +1172,36 @@ Ristrutturazione integrale attico al 3° piano · Via Fiori Chiari 17 Milano (Br
     comp_files.append(file_meta("lista-materiali-EPDs.xlsx", "05-impresa/", url, len(b), mime_for("lista-materiali-EPDs.xlsx")))
     handoff.success(f"lista-materiali-EPDs.xlsx · {len(b)//1024} KB")
 
-    qe = """## QUADRO ECONOMICO
+    _iva_pct = _sec5.get("iva", 10) if _bs else 10
+    _lavori_netto = int(budget_lavori / (1 + _iva_pct / 100))
+    _iva_amt = budget_lavori - _lavori_netto
+    _bonus_ristr = int(_lavori_netto * 0.36)
+    _netto_post = budget_lavori + onorari - _bonus_ristr
+    # Proportional category breakdown
+    _cat_pcts = [("Opere edili + strutture", 0.32), ("Impianti integrali", 0.23),
+                 ("Finiture · intonaci · tinteggi", 0.18), ("Bagni + cucina · forniture", 0.17),
+                 ("Coperture + esterni", 0.10)]
+    _cat_lines = "\n".join(f"- {n}: € {int(_lavori_netto * p):,}".replace(",", ".") for n, p in _cat_pcts)
+    _fee_pct_str = f"{round(onorari / _lavori_netto * 100, 1)}%"
+    qe = f"""## QUADRO ECONOMICO
 
-**A. LAVORI** ........................... € 163.616,00 (al netto IVA)
-- Opere edili: € 30.808
-- Impianti: € 40.175
-- Finiture: € 48.310
-- Bagni e cucina: € 47.610
-- Sicurezza + imprevisti: -3.287
+**A. LAVORI** (al netto IVA) ......... € {_lavori_netto:,}
+{_cat_lines}
 
-**B. IVA 10% prima casa** .......... € 16.384,00
+**B. IVA {_iva_pct}%** ........................ € {_iva_amt:,}
 
-**TOTALE LAVORI (A+B)** ............ € 180.000,00
+**TOTALE LAVORI (A+B)** ............ € {budget_lavori:,}
 
-**C. ONORARI ARCHITETTO** ......... € 22.000,00 (12,2%)
+**C. ONORARI ARCHITETTO** ......... € {onorari:,} ({_fee_pct_str})
 - 4 SAL · 15/25/25/35%
 
-**D. ALTRO**
-- Bonus Ristrutturazione 36%: -€ 64.800
-- Bonus Mobili 50%: -€ 8.000 (separato)
+**D. DETRAZIONI STIMATE**
+- Bonus Ristrutturazione 36%: -€ {_bonus_ristr:,}
+- Verificare ulteriori bonus (Sismabonus, Ecobonus) con commercialista
 
-**INVESTIMENTO NETTO POST-BONUS:** € 129.200
-"""
-    b = gen_pdf("Quadro Economico · Attico Brera", qe, arch_footer)
+**INVESTIMENTO STIMATO POST-BONUS:** € {_netto_post:,}
+""".replace(",", ".")
+    b = gen_pdf(f"Quadro Economico · {project_name}", qe, arch_footer)
     sp = f"{user_id}/squad-arch/{project_id}/quadro-economico.pdf"
     url = upload(client, "user-assets", sp, b, "application/pdf")
     comp_files.append(file_meta("quadro-economico.pdf", "05-impresa/", url, len(b), "application/pdf"))
@@ -764,17 +1220,20 @@ Ristrutturazione integrale attico al 3° piano · Via Fiori Chiari 17 Milano (Br
                       "5 PDF in 04-pratiche-comune/ · per firma + invio sportello edilizia")
     prat_files = []
 
+    _cat_str = f"F.{catastale.get('foglio','')} M.{catastale.get('mappale','')} Sub.{catastale.get('subalterno','')}"
+    _cf1_str = f" · CF {client_cf1}" if client_cf1 else ""
+    _cf2_str = f" · CF {client_cf2}" if client_cf2 else ""
     pratiche = [
         ("CILA-precompilata.pdf", "CILA · Comunicazione Inizio Lavori Asseverata",
-         f"## DATI COMMITTENTE\n- Marco Rossini · CF RSSMRC83A15F205X\n- Giulia Bianchi · CF BNCGLI88D52F205Y\n- Via Fiori Chiari 17, 20121 Milano\n\n## DATI TECNICO\nArch. {arch_name} · {arch_ordine} · n. matricola {arch_matricola}\nStudio: {arch_company}\nSede: {arch_address}\n{arch_tax_id}\nPEC: {arch_pec}\nEmail: {arch_email} · Tel: {arch_phone}\n\n## IMMOBILE\nFoglio 356 · Mappale 127 · Sub 12\nCat. A/2 · Cl. 5 · Zona A1 NAF\n\n## INTERVENTO\nRistrutturazione interna · DPR 380 art. 6-bis\nNo modifiche prospetti · sì restauro elementi decorativi\n\n## COSTO STIMATO\n€ 180.000 IVA inclusa\n\n## DURATA\n01/07/2026 → 31/10/2026 (90 gg)\n\n## ALLEGATI\n- Visura catastale\n- Planimetrie SA + progetto\n- Relazione tecnica illustrativa\n- Relazione paesaggistica semplificata\n- Documentazione fotografica\n- Asseverazione tecnico\n- Notifica preliminare ASL"),
+         f"## DATI COMMITTENTE\n- {client_p1}{_cf1_str}\n- {client_p2}{_cf2_str}\n- {indirizzo}\n\n## DATI TECNICO\nArch. {arch_name} · {arch_ordine} · n. matricola {arch_matricola}\nStudio: {arch_company}\nSede: {arch_address}\n{arch_tax_id}\nPEC: {arch_pec}\nEmail: {arch_email} · Tel: {arch_phone}\n\n## IMMOBILE\n{_cat_str}\n{'; '.join(vincoli[:2])}\n\n## INTERVENTO\nRistrutturazione · DPR 380\nNo modifiche prospetti · restauro elementi storici\n\n## COSTO STIMATO\n€ {budget_lavori:,} IVA inclusa\n\n## DURATA\n{inizio_c} → {fine_c} ({durata_gg} gg)\n\n## ALLEGATI\n- Visura catastale\n- Planimetrie SA + progetto\n- Relazione tecnica illustrativa\n- Relazione paesaggistica semplificata\n- Documentazione fotografica\n- Asseverazione tecnico\n- Notifica preliminare ente competente".replace(",", ".")),
         ("asseverazione-tecnico.pdf", "Asseverazione del Tecnico Abilitato",
          f"Il sottoscritto Arch. {arch_name} ({arch_ordine} · n. matricola {arch_matricola}), in qualità di tecnico abilitato e in conformità a quanto disposto dall'art. 6-bis DPR 380/2001, ASSEVERA che:\n\n1. L'intervento è conforme agli strumenti urbanistici comunali (PGT Milano · Zona A1 NAF)\n\n2. L'intervento rispetta le norme di sicurezza, igienico-sanitarie, antisismiche e di efficienza energetica\n\n3. L'intervento NON incide su parti strutturali portanti dell'edificio (verifica strutturale Ing. Davide Conti agli atti)\n\n4. L'intervento NON modifica i prospetti dell'edificio (vincolato facciata)\n\n5. L'intervento RESTAURA gli elementi decorativi originali (soffitti stuccati + seminato veneziano)\n\n6. È stata acquisita la documentazione del condominio (preavviso 30 gg)\n\n7. Verrà rispettato il regolamento PGT Milano sui rumori in aree residenziali\n\n8. È stata redatta la relazione paesaggistica semplificata ai sensi D.Lgs 42/2004 art. 142\n\nFirma digitale del professionista: __________________________\n\nMilano, {today}"),
         ("relazione-paesaggistica.pdf", "Relazione Paesaggistica Semplificata",
          "## VINCOLO\nD.Lgs 42/2004 art. 142 · zona urbanistica A1 NAF (Nucleo di Antica Formazione)\nFacciata vincolata · regolamento PGT Milano\n\n## VERIFICA\nL'intervento NON modifica:\n- Prospetti edilizi (facciata storica preservata)\n- Aperture (finestre originali a riquadrato)\n- Volumetria edilizia\n\nL'intervento RESTAURA:\n- Soffitti decorati originali (stuccatura cream e oro)\n- Pavimento seminato veneziano nel living\n- Decoro stucco camera padronale\n\n## CONCLUSIONE\nL'intervento è COMPATIBILE con il vincolo paesaggistico in quanto:\n1. Esclusivamente interno\n2. Restauro elementi storici originali\n3. Materiali compatibili con epoca dell'edificio (1910)\n4. Nessuna alterazione percepibile dall'esterno\n\nFirma del tecnico: __________________________"),
         ("relazione-tecnica-illustrativa.pdf", "Relazione Tecnica Illustrativa · UNI 11337",
          "## INDICE\n1. Stato di fatto\n2. Programma spaziale\n3. Soluzioni progettuali\n4. Materiali e finiture\n5. Impianti tecnologici\n6. Sostenibilità ambientale (CAM)\n7. Vincoli e normativa\n\n## 1. STATO DI FATTO\nAttico al 3° piano · 120 m² lordo · edificio 1910 · ristrutturato anni '80 in modo non funzionale.\nDistribuzione razionalista: ingresso lungo, soggiorno separato dalla cucina, 3 camere piccole, 1 bagno cieco.\nElementi originali preziosi: soffitti decorati, seminato veneziano nel living.\n\n## 2. PROGRAMMA SPAZIALE\n9 ambienti totali (target):\n- Living open-space (47.5 m²)\n- Studio Marco (13.5 m²)\n- Camera padronale (18 m²) + cabina armadio walk-in\n- Bagno padronale spa (7 m²)\n- Camera Sofia (12 m²)\n- Bagno secondo (5.5 m²)\n- Ingresso funzionale (6 m²)\n- Lavanderia (3.5 m²) + spazio Otto\n- Terrazzo (20 m² · invariato)\n\n## 3. SOLUZIONI PROGETTUALI\nDemolizione tramezze non portanti per creare living open-space.\nNuove tramezze leggere in laterizio per camera Sofia + bagno secondo.\nPreservazione elementi originali (soffitti, seminato).\n\n## 6. SOSTENIBILITÀ\n- VMC con recupero (efficienza 87%)\n- Riscaldamento radiante (basse temperature)\n- Materiali low-VOC · classe A+\n- Vernici naturali · isolanti naturali\n- CAM Edilizia 2025 conforme"),
-        ("notifica-preliminare-ASL.pdf", "Notifica Preliminare · ASL Milano",
-         f"## Art. 99 D.Lgs 81/2008\n\n## DATI COMMITTENTE\nMarco Rossini · Giulia Bianchi\nVia Fiori Chiari 17, Milano\n\n## NATURA OPERA\nRistrutturazione interna · 120 m² + 20 m² terrazzo\nValore lavori: € 180.000\n\n## DURATA\n90 gg lavorativi · 01/07/2026 → 31/10/2026\nN. uomini-giorno previsti: ~600\n\n## IMPRESA AFFIDATARIA\n[Da definire dopo gara]\n3 imprese pre-selezionate dal cliente.\n\n## CSP / CSE\nCoordinatore per la Progettazione: Arch. {arch_name} ({arch_ordine} · matr. {arch_matricola})\nCoordinatore per l'Esecuzione: stesso\nPEC tecnico: {arch_pec}\n\n## RESPONSABILE LAVORI\nMarco Rossini (committente)\n\n## INDIRIZZO CANTIERE\nVia Fiori Chiari 17, 20121 Milano\nPiano 3 · accesso scala condominiale\n\nNotifica trasmessa via PEC ad ASL Milano\nMilano, {today}"),
+        ("notifica-preliminare-ASL.pdf", "Notifica Preliminare · Ente Competente",
+         f"## Art. 99 D.Lgs 81/2008\n\n## DATI COMMITTENTE\n{client_p1} · {client_p2}\n{indirizzo}\n\n## NATURA OPERA\nRistrutturazione · {superficie} m²\nValore lavori: € {budget_lavori:,}\n\n## DURATA\n{durata_gg} gg lavorativi · {inizio_c} → {fine_c}\nN. uomini-giorno previsti: ~{durata_gg * 4}\n\n## IMPRESA AFFIDATARIA\n[Da definire dopo gara]\n{len(imprese)} imprese pre-selezionate dal cliente.\n\n## CSP / CSE\nCoordinatore per la Progettazione: Arch. {arch_name} ({arch_ordine} · matr. {arch_matricola})\nCoordinatore per l'Esecuzione: stesso\nPEC tecnico: {arch_pec}\n\n## RESPONSABILE LAVORI\n{client_p1} (committente)\n\n## INDIRIZZO CANTIERE\n{indirizzo}\n\n{today}".replace(",", ".")),
     ]
     for fname, title, body in pratiche:
         b = gen_pdf(title, body, arch_footer)
@@ -797,49 +1256,56 @@ Ristrutturazione integrale attico al 3° piano · Via Fiori Chiari 17 Milano (Br
                       "5 file in 06-cliente/ · per firma + portal sharing")
     cli_files = []
 
+    _sal1 = onorari * 0.15
+    _sal2 = onorari * 0.25
+    _sal3 = onorari * 0.25
+    _sal4 = onorari * 0.35
+    _cf1_line = f" (CF: {client_cf1})" if client_cf1 else ""
+    _cf2_line = f" (CF: {client_cf2})" if client_cf2 else ""
+    _p1_first = client_p1.split()[0]
+    _p2_first = client_p2.split()[0]
     contr = f"""## TRA
 {arch_block}
 
 ## E
-**Marco Rossini** (CF: RSSMRC83A15F205X)
-**Giulia Bianchi** (CF: BNCGLI88D52F205Y)
-residenti in Via Fiori Chiari 17, Milano
+**{client_p1}**{_cf1_line}
+**{client_p2}**{_cf2_line}
+domiciliati/residenti in {indirizzo}
 
 ## OGGETTO
 Affidamento incarico professionale:
 - Progettazione architettonica preliminare/definitiva/esecutiva
 - Direzione artistica e direzione lavori
-- Pratiche edilizie (CILA, asseverazione, paesaggistica)
+- Pratiche edilizie e autorizzazioni paesaggistiche
 - Coordinamento per la sicurezza (CSP/CSE)
-relativo alla ristrutturazione attico al 3° piano in Via Fiori Chiari 17, Milano.
+relativo alla ristrutturazione di {indirizzo}.
 
 ## CORRISPETTIVO
-Onorario fisso: **€ 22.000,00** (ventiduemila euro) oltre oneri previdenziali e fiscali.
+Onorario fisso: **€ {onorari:,.0f}** oltre oneri previdenziali e fiscali.
 
 Pagamento in 4 SAL:
-- SAL 1 · alla firma · 15% (€ 3.300)
-- SAL 2 · al deposito CILA · 25% (€ 5.500)
-- SAL 3 · al 50% lavori · 25% (€ 5.500)
-- SAL 4 · alla consegna chiavi · 35% (€ 7.700)
+- SAL 1 · alla firma · 15% (€ {_sal1:,.0f})
+- SAL 2 · al deposito pratiche · 25% (€ {_sal2:,.0f})
+- SAL 3 · al 50% lavori · 25% (€ {_sal3:,.0f})
+- SAL 4 · alla consegna · 35% (€ {_sal4:,.0f})
 
 ## TERMINE
-Inizio: 25/04/2026 · firma del contratto
-Conclusione progetto: 5 giugno 2026
-Direzione lavori: dal 1° luglio al 31 ottobre 2026
+Inizio: {today} · firma del contratto
+Direzione lavori: {inizio_c} → {fine_c}
 
 ## CLAUSOLE
-1. Foro competente: Milano
+1. Foro competente: competente per territorio
 2. Riservatezza: GDPR (informativa allegata)
 3. Risoluzione: per inadempimento grave previa diffida
 4. Ritenuta a saldo: 10% liberato dopo collaudo
 
 ## FIRME
 Architetto: ___________________________
-Cliente Marco: ___________________________
-Cliente Giulia: ___________________________
+Cliente {_p1_first}: ___________________________
+Cliente {_p2_first}: ___________________________
 
-Data: 25 aprile 2026 · Milano
-"""
+Data: {today}
+""".replace(",", ".")
     b = gen_pdf("Contratto Prestazione Professionale", contr,
                   "Template CNAPPC 2023 · valido per firma digitale")
     sp = f"{user_id}/squad-arch/{project_id}/contratto-servizi.pdf"
@@ -847,35 +1313,39 @@ Data: 25 aprile 2026 · Milano
     cli_files.append(file_meta("contratto-servizi.pdf", "06-cliente/", url, len(b), "application/pdf"))
     handoff.success(f"contratto-servizi.pdf · {len(b)//1024} KB")
 
-    prev = """## STIMA ONORARI · 12,2% sul valore lavori
+    _f1 = int(onorari * 0.40)
+    _f2 = int(onorari * 0.20)
+    _f3 = int(onorari * 0.30)
+    _f4 = onorari - _f1 - _f2 - _f3
+    _fee_pct_prev = f"{round(onorari / budget_lavori * 100, 1)}%"
+    prev = f"""## STIMA ONORARI · {_fee_pct_prev} sul valore lavori
 
-### FASE 1 · Progettazione (€ 8.800)
-- Briefing strutturato + analisi regolatoria · € 1.500
-- Concept design + moodboard · € 1.800
-- Progetto definitivo + render concept · € 2.500
-- Progetto esecutivo + capitolato · € 3.000
+### FASE 1 · Progettazione (€ {_f1:,})
+- Briefing strutturato + analisi regolatoria
+- Concept design + moodboard
+- Progetto definitivo + render concept
+- Progetto esecutivo + capitolato
 
-### FASE 2 · Pratiche e gara (€ 4.400)
-- CILA + asseverazione · € 1.200
-- Relazione paesaggistica · € 800
-- Gara impresa + selezione · € 1.500
-- Notifica ASL + coordinamento · € 900
+### FASE 2 · Pratiche e gara (€ {_f2:,})
+- Pratiche edilizie + autorizzazioni
+- Relazione paesaggistica (se applicabile)
+- Gara impresa + selezione
 
-### FASE 3 · Direzione lavori (€ 6.600)
-- Direzione artistica · € 3.000
-- Coordinamento sicurezza CSE · € 2.000
-- Visite cantiere settimanali · € 1.600
+### FASE 3 · Direzione lavori (€ {_f3:,})
+- Direzione artistica
+- Coordinamento sicurezza CSE
+- Visite cantiere periodiche
 
-### FASE 4 · Collaudo e consegna (€ 2.200)
-- Verifica conformità · € 1.000
-- Collaudo finale · € 700
-- Documentazione finale · € 500
+### FASE 4 · Collaudo e consegna (€ {_f4:,})
+- Verifica conformità
+- Collaudo finale
+- Documentazione finale
 
-**TOTALE ONORARI: € 22.000,00** (oltre oneri previdenziali 4% + IVA 22%)
+**TOTALE ONORARI: € {onorari:,.0f}** (oltre oneri previdenziali 4% + IVA 22%)
 
 ### MODALITÀ PAGAMENTO
 4 SAL · 15/25/25/35% · come da contratto principale.
-"""
+""".replace(",", ".")
     b = gen_pdf("Preventivo Onorari Dettagliato", prev, arch_footer)
     sp = f"{user_id}/squad-arch/{project_id}/preventivo-onorari.pdf"
     url = upload(client, "user-assets", sp, b, "application/pdf")
@@ -979,13 +1449,29 @@ Reclamo: Garante Privacy · garante.privacy@garante.it
         else:
             docs_by_cat["altro"].append(f)
 
-    color_palette = [
+    # Build color palette from briefing tinte with Italian color map fallback
+    _pcts = [30, 20, 15, 12, 13, 10]
+    _built_palette = []
+    for _i, _t in enumerate(tinte[:6]):
+        _tl = _t.lower().strip()
+        _entry = _ITALIAN_COLOR_MAP.get(_tl)
+        if not _entry:
+            for _k, _v in _ITALIAN_COLOR_MAP.items():
+                if _k in _tl or _tl in _k:
+                    _entry = _v
+                    break
+        if _entry:
+            _built_palette.append({
+                "hex": _entry[0], "name": _t.strip().title(),
+                "usage": _entry[1], "percentage": _pcts[_i] if _i < len(_pcts) else 10,
+            })
+    color_palette = _built_palette if len(_built_palette) >= 3 else [
         {"hex": "#D4CBC0", "name": "Beige caldo", "usage": "Pareti · base luminosa", "percentage": 30},
-        {"hex": "#B8865A", "name": "Terra di siena", "usage": "Accenti caldi · cucina", "percentage": 20},
-        {"hex": "#87A47A", "name": "Verde salvia", "usage": "Camera Sofia · accent", "percentage": 15},
-        {"hex": "#C8A296", "name": "Rosa antico", "usage": "Camera padronale · tessili", "percentage": 10},
-        {"hex": "#F2EDE4", "name": "Crema bianco caldo", "usage": "Soffitti · dettagli", "percentage": 15},
-        {"hex": "#5C7B6F", "name": "Verde profondo", "usage": "Studio · libreria", "percentage": 10},
+        {"hex": "#B8865A", "name": "Terra di siena", "usage": "Accenti caldi", "percentage": 20},
+        {"hex": "#87A47A", "name": "Verde salvia", "usage": "Tessili · dettagli", "percentage": 15},
+        {"hex": "#C8A296", "name": "Rosa antico", "usage": "Tessili", "percentage": 10},
+        {"hex": "#F2EDE4", "name": "Crema bianco caldo", "usage": "Soffitti", "percentage": 15},
+        {"hex": "#5C7B6F", "name": "Verde profondo", "usage": "Studio", "percentage": 10},
     ]
 
     handoff.working("Generando presentazione HTML visuale completa (DS V8 · 12 sezioni)...")
@@ -1000,46 +1486,34 @@ Reclamo: Garante Privacy · garante.privacy@garante.it
     cli_files.append(file_meta("presentazione-cliente.html", "06-cliente/", url, len(html), "text/html"))
     handoff.success(f"presentazione-cliente.html · {len(html)//1024} KB · 12 sezioni visuali")
 
-    timeline = """## TIMELINE PROGETTO ATTICO BRERA · 90 GIORNI
+    timeline = f"""## TIMELINE PROGETTO · {project_name.upper()} · {durata_gg} GIORNI
 
-### MAGGIO 2026 · PROGETTO
-- 25/04 · Firma contratto (✓)
-- 25/04 → 8/05 · Progetto preliminare + concept (2 sett)
-- 9/05 → 22/05 · Progetto definitivo + capitolato (2 sett)
-- 23/05 → 5/06 · Progetto esecutivo (2 sett)
+### FASE 1 · PROGETTAZIONE
+- Firma contratto (✓)
+- Progetto preliminare + concept (2-4 sett)
+- Progetto definitivo + capitolato (2-4 sett)
+- Progetto esecutivo + computo (2-4 sett)
 
-### GIUGNO 2026 · PRATICHE
-- 6/06 → 19/06 · CILA + paesaggistica (2 sett)
-- 20/06 → 30/06 · Gara impresa + selezione (10 gg)
+### FASE 2 · PRATICHE EDILIZIE
+- Deposito pratiche + autorizzazioni paesaggistiche
+- Gara impresa + selezione
 
-### LUGLIO 2026 · INIZIO CANTIERE
-- 1/07 · Inizio lavori (consegna chiavi all'impresa)
-- 1-10/07 · Demolizioni
-- 11-31/07 · Impianti
+### FASE 3 · CANTIERE
+- {inizio_c} · Inizio lavori
+- Demolizioni + strutture + consolidamento
+- Impianti integrali (elettrico + idraulico + VMC)
+- Finiture · pavimenti · intonaci · serramenti
+- Cucina + bagni
 
-### AGOSTO 2026 · STRUTTURE
-- 1-20/08 · Tramezze + intonaci nuovi
-- 21-31/08 · Pavimenti + restauri (vacanze cliente in Sardegna 1-25/08)
+### FASE 4 · CONSEGNA
+- {fine_c} · Collaudo + consegna chiavi
+- Documentazione fine lavori
 
-### SETTEMBRE 2026 · FINITURE
-- 1-10/09 · Restauri completati (soffitti decorati + seminato)
-- 11-30/09 · Cucina + bagni · forniture e installazione
-- 12/09 · Sofia inizia scuola Marcelline
-
-### OTTOBRE 2026 · CONSEGNA
-- 1-20/10 · Verniciature + serramenti + pulizie
-- 21-31/10 · Collaudo + consegna chiavi
-
-### DICEMBRE 2026 · TRASLOCO
-- 1/12 · Trasloco famiglia
-- Bonus mobili 50% · separato dal budget €180K
-
-## CHECKPOINT CLIENTE
-- Riunione settimanale email il venerdì pomeriggio
-- Visita cantiere · Marco ogni 2 settimane (sabato)
-- Visita cantiere · Giulia mensile
+## CHECKPOINT CLIENTE ({client_p1})
+- Aggiornamenti settimanali
+- Visite cantiere periodiche concordate
 """
-    b = gen_pdf("Timeline Progetto · 90 giorni cantiere", timeline,
+    b = gen_pdf(f"Timeline Progetto · {project_name}", timeline,
                   arch_footer)
     sp = f"{user_id}/squad-arch/{project_id}/timeline-cliente-90gg.pdf"
     url = upload(client, "user-assets", sp, b, "application/pdf")
@@ -1080,7 +1554,7 @@ Reclamo: Garante Privacy · garante.privacy@garante.it
         {"phase": "Consegna", "title": "Collaudo finale + verifica difetti", "owner": "Pablo", "due": "30/10/2026"},
         {"phase": "Consegna", "title": "Consegna chiavi cliente + pratica fine lavori", "owner": "Pablo + cliente", "due": "31/10/2026"},
     ]
-    b = gen_json_pretty({"project": "Attico Brera", "total_tasks": 15, "tasks": tasks_data})
+    b = gen_json_pretty({"project": project_name, "client": client_names, "total_tasks": 15, "tasks": tasks_data})
     sp = f"{user_id}/squad-arch/{project_id}/task-list-team.json"
     url = upload(client, "user-assets", sp, b, "application/json")
     studio_files.append(file_meta("task-list-team.json", "07-studio-interno/", url, len(b), "application/json"))
@@ -1106,20 +1580,20 @@ Reclamo: Garante Privacy · garante.privacy@garante.it
 
     # Social calendar JSON
     sc = {
-        "project": "Attico Brera · Marco Rossini",
+        "project": f"{project_name} · {client_names}",
         "channel": "instagram",
         "total_posts": 10,
         "posts": [
-            {"date": "26/04/2026", "type": "stories", "content": "Briefing cliente · 'Vogliamo uno spazio che respira' · stile wabi-sabi"},
-            {"date": "10/05/2026", "type": "carousel", "content": "Concept design · 6 render living + cucina + camere · process"},
-            {"date": "01/07/2026", "type": "reel", "content": "Inizio cantiere · before · seminato veneziano da preservare"},
-            {"date": "20/07/2026", "type": "reel", "content": "Demolizioni · scoperta soffitti decorati originali (1910!)"},
-            {"date": "01/08/2026", "type": "stories", "content": "Impianti · domotica + VMC · efficienza 87%"},
-            {"date": "20/08/2026", "type": "carousel", "content": "Restauri · soffitti stuccati + seminato refresh · TIMELAPSE"},
-            {"date": "10/09/2026", "type": "reel", "content": "Cucina rovere · brass shells · top travertino · before/after"},
-            {"date": "30/09/2026", "type": "carousel", "content": "Bagni spa · gres travertino · cromoterapia · luxury"},
-            {"date": "20/10/2026", "type": "stories", "content": "Verniciature finali · colori naturali · classe A+"},
-            {"date": "31/10/2026", "type": "reel", "content": "REVEAL · consegna chiavi · before/after completo · Marco & Giulia"}
+            {"date": "26/04/2026", "type": "stories", "content": f"Briefing cliente · sopralluogo · {project_name} · il progetto inizia"},
+            {"date": "10/05/2026", "type": "carousel", "content": "Concept design · render preliminari · moodboard materiali · process"},
+            {"date": inizio_c.replace("-", "/")[5:] + "/" + inizio_c[:4], "type": "reel", "content": f"Inizio cantiere · {project_name} · before · elementi storici da preservare"},
+            {"date": "20/07/2026", "type": "reel", "content": "Demolizioni · scoperta dettagli originali · TIMELAPSE"},
+            {"date": "01/08/2026", "type": "stories", "content": "Impianti · domotica + VMC recupero calore · efficienza B+"},
+            {"date": "20/08/2026", "type": "carousel", "content": "Restauri · pavimenti + elementi storici · BEFORE/AFTER"},
+            {"date": "10/09/2026", "type": "reel", "content": "Cucina in opera · materiali naturali · before/after"},
+            {"date": "30/09/2026", "type": "carousel", "content": "Bagni · pietra naturale · finiture di pregio"},
+            {"date": "20/10/2026", "type": "stories", "content": "Finiture finali · colori naturali · classe A+ VOC"},
+            {"date": fine_c.replace("-", "/")[5:] + "/" + fine_c[:4], "type": "reel", "content": f"REVEAL · {project_name} · consegna chiavi · before/after completo · {client_names}"},
         ]
     }
     b = gen_json_pretty(sc)
@@ -1129,32 +1603,32 @@ Reclamo: Garante Privacy · garante.privacy@garante.it
     handoff.success(f"social-calendar-instagram.json · {len(b)//1024} KB · 10 post")
 
     # Lettera invito gara · for impresa
-    lettera = f"""## INVITO ALLA GARA · ATTICO BRERA
+    lettera = f"""## INVITO ALLA GARA · {project_name.upper()}
 
 Egregio Sig./Sig.ra,
 
-In nome dei Signori Marco Rossini e Giulia Bianchi, La invitiamo a presentare offerta per i lavori di ristrutturazione interna dell'attico al 3° piano sito in Via Fiori Chiari 17, Milano (Brera).
+In nome dei Signori {client_names}, La invitiamo a presentare offerta per i lavori di ristrutturazione/recupero siti in {indirizzo}.
 
 ## OPERA
-- Superficie: 120 m² + terrazzo 20 m²
-- Tipologia: ristrutturazione integrale interna
-- Vincolo: zona A1 NAF · facciata storica preservata
-- Valore stimato: € 180.000 (IVA 10% inclusa)
-- Durata: 90 giorni lavorativi
+- Superficie: {superficie} m² lordi
+- Tipologia: ristrutturazione/recupero
+- Vincoli: {'; '.join(vincoli[:2]) if vincoli else 'da verificare'}
+- Valore stimato: € {budget_lavori:,} (IVA inclusa)
+- Durata: {durata_gg} giorni lavorativi
 
 ## DOCUMENTAZIONE ALLEGATA
 1. Capitolato speciale d'appalto
 2. Computo metrico estimativo
-3. Cronoprogramma 90 giorni
+3. Cronoprogramma {durata_gg} giorni
 4. Schemi impianti (elettrico, idraulico, VMC)
 5. Pianta progetto + sezioni AA, BB
 6. Lista materiali + EPDs
 7. Documentazione fotografica stato attuale
 
 ## TERMINI
-- Sopralluogo obbligatorio: entro 15/05/2026 (concordare data)
-- Termine offerta: 30/06/2026
-- Inizio lavori: 01/07/2026
+- Sopralluogo obbligatorio: concordare data
+- Termine offerta: concordare con DL
+- Inizio lavori: {inizio_c}
 
 ## CRITERI VALUTAZIONE
 - Prezzo (50%)
@@ -1165,8 +1639,8 @@ In nome dei Signori Marco Rossini e Giulia Bianchi, La invitiamo a presentare of
 
 Cordiali saluti,
 {arch_name} · {arch_ordine} · {arch_company} · per conto del committente
-"""
-    b = gen_pdf("Invito Gara Impresa · Attico Brera", lettera, arch_footer)
+""".replace(",", ".")
+    b = gen_pdf(f"Invito Gara Impresa · {project_name}", lettera, arch_footer)
     sp = f"{user_id}/squad-arch/{project_id}/lettera-invito-gara.pdf"
     url = upload(client, "user-assets", sp, b, "application/pdf")
     impresa_extra.append(file_meta("lettera-invito-gara.pdf", "05-impresa/", url, len(b), "application/pdf"))
@@ -1229,8 +1703,16 @@ def main():
     handoff = HandoffAnnouncer()
     handoff.banner("Squad Architettura-Progetto v2.0 · Pipeline Runner v4")
 
-    user_id = args.user_id
+    # Resolve auth mode. If `lovarch login --premium` ran, credentials.json has
+    # a user JWT we can use; otherwise fall back to service_role from env (BYOK).
+    premium_url, premium_jwt, premium_user_id, premium_anon = _load_premium_creds()
+    auth_mode = "premium (user JWT)" if (premium_jwt and premium_url and premium_anon) else "service_role (BYOK)"
+
+    # Premium JWT identifies the actual user — prefer it over the CLI flag default,
+    # so credits debit from the right account and Storage paths nest under them.
+    user_id = premium_user_id or args.user_id
     handoff.info(f"User: {user_id}")
+    handoff.info(f"Auth: {auth_mode}")
     handoff.info(f"Input: {args.input_dir}")
     handoff.info(f"Image model: {OPENAI_IMAGE_MODEL}")
 
@@ -1243,7 +1725,13 @@ def main():
         print(f"Estimated time: ~{n_imgs * 2.5 + 1:.0f} min")
         return 0
 
-    client = LovarchClient()
+    if premium_jwt and premium_url and premium_anon:
+        client = LovarchClient(url=premium_url, key=premium_jwt, apikey=premium_anon)
+        global _PREMIUM_CLIENT, _PREMIUM_USER_ID
+        _PREMIUM_CLIENT = client
+        _PREMIUM_USER_ID = user_id
+    else:
+        client = LovarchClient()
     sample_input_dir = Path(args.input_dir)
 
     # Load architect profile from platform tables (profiles, user_settings, brand_profiles, style_profiles, avatars, tax_settings)
@@ -1266,34 +1754,66 @@ def main():
     today_str = datetime.now(timezone.utc).strftime("%d/%m/%Y")
     arch_footer_main = f"{arch_name_main} · {arch_ordine_main}" + (f" · {arch_company_main}" if arch_company_main else "") + f" · {today_str}"
 
+    # ── Parse briefing BEFORE bootstrap ───────────────────────────────────────
+    briefing_path = sample_input_dir / "briefing-cliente.md"
+    parsed = parse_briefing_md(briefing_path) if briefing_path.exists() else {}
+    m = parsed.get("_meta", {})
+
+    # Derived convenience values (all with Attico Brera fallbacks)
+    _pn   = m.get("project_name", "Attico Brera")
+    _cp1  = m.get("client_primary_name", "Marco Rossini")
+    _cp2  = m.get("client_secondary_name", "Giulia Bianchi")
+    _cnames = f"{_cp1} & {_cp2}"
+    _city = m.get("city", "Milano")
+    _reg  = m.get("province", "Lombardia")
+    _addr = m.get("indirizzo", "Via Fiori Chiari 17, 20121 Milano")
+    _sup  = m.get("superficie_lorda_m2", 120)
+    _bgt  = m.get("budget_lavori", 180000)
+    _on   = m.get("budget_onorari", 22000)
+    _dliv = m.get("fine_lavori_iso", "2026-10-31")
+    _is   = m.get("inizio_progetto_iso", "2026-04-25")
+    _gg   = m.get("durata_gg", 90)
+    _fee_pct = round(_on / _bgt * 100, 1) if _bgt else 12.2
+
     # Phase A · Bootstrap
     handoff.banner("Phase A · Bootstrap project")
     handoff.routing("progetto-chief",
                       "Bootstrap progetto Lovarch · LovarchClient.create_project_complete()",
-                      "Marco Rossini & Giulia Bianchi · Attico Brera · €180K + €22K onorari",
+                      f"{_cnames} · {_pn} · €{_bgt//1000}K lavori + €{_on//1000}K onorari",
                       "lead + project + 6 phases + 10 budget + 5 finance + portal + execution_id")
     handoff.working("INSERT lead + project + phases + budget + finance + portal...")
     bootstrap = client.create_project_complete(
         user_id=user_id,
-        client_data={"name": "Marco Rossini",
-                       "email": "marco.rossini@studiorossinibianchi.it",
-                       "phone": "+39 333 123 4567",
-                       "city": "Milano", "region": "Lombardia"},
-        project_data={"name": "Attico Brera",
-                        "address": "Via Fiori Chiari 17, 20121 Milano",
-                        "typology": "ristrutturazione",
-                        "square_meters": 120,
-                        "brief_objectives": "Ristrutturazione integrale attico 3° piano · open-space + studio + 2 camere + 2 bagni · 90gg",
-                        "brief_style": "Wabi-sabi neoclassico · materiali naturali · NO total white",
-                        "constraints": "Zona A1 NAF · facciata vincolata · soffitti decorati · seminato veneziano",
-                        "budget_min": 165000, "budget_max": 180000,
-                        "professional_fee_percent": 12.2,
-                        "delivery_date": "2026-10-31"},
-        finance_config={"onorari_total": 22000, "start_date": "2026-04-25",
-                          "sal_breakdown": [("SAL 1 · firma", 0.15),
-                                              ("SAL 2 · CILA", 0.25),
-                                              ("SAL 3 · 50% lavori", 0.25),
-                                              ("SAL 4 · consegna", 0.35)]},
+        client_data={
+            "name": _cp1,
+            "email": m.get("client_email", "cliente@example.com"),
+            "phone": m.get("client_phone", ""),
+            "city": _city,
+            "region": _reg,
+        },
+        project_data={
+            "name": _pn,
+            "address": _addr,
+            "typology": "ristrutturazione",
+            "square_meters": _sup,
+            "brief_objectives": _make_brief_objectives(m),
+            "brief_style": ", ".join(m.get("stile_riferimenti", [])[:3]) or "Recupero rurale · materiali naturali",
+            "constraints": "; ".join(m.get("vincoli", [])[:3]) or "Zona A1 NAF · facciata vincolata",
+            "budget_min": int(_bgt * 0.9),
+            "budget_max": _bgt,
+            "professional_fee_percent": _fee_pct,
+            "delivery_date": _dliv,
+        },
+        finance_config={
+            "onorari_total": _on,
+            "start_date": _is,
+            "sal_breakdown": [
+                ("SAL 1 · firma", 0.15),
+                ("SAL 2 · CILA", 0.25),
+                ("SAL 3 · 50% lavori", 0.25),
+                ("SAL 4 · consegna", 0.35),
+            ],
+        },
     )
     project_id = bootstrap["project_id"]
     handoff.success(f"project_id {str(project_id)[:8]} · lead + 6 phases + 10 budget + 5 finance + portal")
@@ -1301,10 +1821,12 @@ def main():
     handoff.working("INSERT pm_squad_executions row...")
     execution_id = client.create_execution(
         user_id=user_id, project_id=project_id,
-        metadata={"scenario": "Attico Brera · Salone 2026 demo",
-                    "client": "Marco Rossini & Giulia Bianchi",
-                    "runner": "pipeline_runner v4",
-                    "image_model": OPENAI_IMAGE_MODEL},
+        metadata={
+            "scenario": _pn,
+            "client": _cnames,
+            "runner": "pipeline_runner v4",
+            "image_model": OPENAI_IMAGE_MODEL,
+        },
     )
     handoff.success(f"execution_id {str(execution_id)[:8]}")
 
@@ -1369,33 +1891,39 @@ def main():
                       "Strutturazione briefing in 12 sezioni UNI 11337-7",
                       "Input briefing-cliente.md raw → output JSON 12 sezioni · base per tutti specialisti Tier 1",
                       "brief-strutturato.json + brief-strutturato.pdf in 01-briefing/")
+    # brief_struct populated from parsed briefing (with Attico Brera fallbacks)
+    _bs_sec1 = parsed.get("sezione_1_anagrafica_cliente", {})
+    _bs_sec2 = parsed.get("sezione_2_immobile", {})
     brief_struct = {
         "sezione_1_anagrafica_cliente": {
-            "committenti": ["Marco Rossini (42, avvocato d'affari)", "Giulia Bianchi (38, designer gioielli)"],
-            "figli": ["Sofia (6 anni)"], "animali": ["Otto · Labrador 4 anni"],
-            "reddito_combinato": "€180K/anno"
+            "committenti": _bs_sec1.get("committenti") or ["Marco Rossini (42, avvocato d'affari)", "Giulia Bianchi (38, designer gioielli)"],
+            "figli": _bs_sec1.get("figli") or ["Sofia (6 anni)"],
+            "animali": _bs_sec1.get("animali") or ["Otto · Labrador 4 anni"],
+            "reddito_combinato": _bs_sec1.get("reddito_combinato") or "€180K/anno",
+            "cf_committente_1": _bs_sec1.get("cf_committente_1", ""),
+            "cf_committente_2": _bs_sec1.get("cf_committente_2", ""),
         },
         "sezione_2_immobile": {
-            "indirizzo": "Via Fiori Chiari 17, 20121 Milano (Brera)",
-            "piano": "3° su 4", "anno_costruzione": 1910,
-            "superficie_lorda_m2": 120, "terrazzo_m2": 20,
-            "catastale": {"foglio": 356, "mappale": 127, "subalterno": 12, "categoria": "A/2"},
-            "vincoli": ["Zona A1 NAF Brera", "Facciata vincolata", "Soffitti decorati", "Seminato veneziano"]
+            "indirizzo": _bs_sec2.get("indirizzo") or "Via Fiori Chiari 17, 20121 Milano (Brera)",
+            "anno_costruzione": _bs_sec2.get("anno_costruzione", 1910),
+            "superficie_lorda_m2": _bs_sec2.get("superficie_lorda_m2", 120),
+            "catastale": _bs_sec2.get("catastale") or {"foglio": 356, "mappale": 127, "subalterno": 12, "categoria": "A/2"},
+            "vincoli": _bs_sec2.get("vincoli") or ["Zona A1 NAF Brera", "Facciata vincolata", "Soffitti decorati", "Seminato veneziano"],
         },
         "sezione_3_esigenze": {"programma_spaziale_ambienti": 9,
-                                  "must_have": ["open-space living", "studio Marco isolato", "cabina armadio walk-in",
-                                                  "bagno padronale spa", "camera Sofia botanica"]},
-        "sezione_4_vincoli_cliente": {"no_total_white": True, "no_open_space_totale": True,
-                                          "no_marmi_pregiati": True, "tinte": ["beige caldo", "terra di siena", "verde salvia"]},
-        "sezione_5_budget": {"lavori": 180000, "onorari": 22000, "iva": 10},
-        "sezione_6_timeline": {"inizio_cantiere": "2026-07-01", "fine": "2026-10-31", "durata_gg": 90},
-        "sezione_7_imprese_preselezionate": ["Edilcasa Lombardia", "Costruzioni Galimberti", "Restauri Brambilla"],
-        "sezione_8_stile": ["Vincenzo De Cotiis", "Studiopepe", "Marcante & Testa", "Hotel Vilòn", "Cassina"],
-        "sezione_9_persone_interesse": ["Ing. Davide Conti (strutturale)", "Geom. Francesca Pozzi"],
+                                  "must_have": ["open-space living", "studio isolato", "cabina armadio walk-in",
+                                                  "bagno padronale spa", "camera figli"]},
+        "sezione_4_vincoli_cliente": {
+            "tinte": parsed.get("sezione_4_vincoli_cliente", {}).get("tinte") or ["beige caldo", "terra di siena", "verde salvia"],
+        },
+        "sezione_5_budget": parsed.get("sezione_5_budget") or {"lavori": 180000, "onorari": 22000, "iva": 10},
+        "sezione_6_timeline": parsed.get("sezione_6_timeline") or {"inizio_cantiere": "2026-07-01", "fine": "2026-10-31", "durata_gg": 90},
+        "sezione_7_imprese_preselezionate": parsed.get("sezione_7_imprese_preselezionate") or ["Edilcasa Lombardia", "Costruzioni Galimberti", "Restauri Brambilla"],
+        "sezione_8_stile": parsed.get("sezione_8_stile") or ["Vincenzo De Cotiis", "Studiopepe", "Marcante & Testa", "Hotel Vilòn", "Cassina"],
+        "sezione_9_persone_interesse": ["Ing. strutturista", "Geom. pratiche edilize"],
         "sezione_10_normativa_cliente": ["DPR 380", "CILA", "asseverazione tecnico"],
-        "sezione_11_comunicazione": {"frequenza": "settimanale email venerdì", "riunioni": "sabato mattina"},
-        "sezione_12_sensibilita": {"marco_paziente_esigente": True, "giulia_occhio_dettaglio": True,
-                                       "sofia_vuole_rosa": True, "otto_spazio_dedicato": True},
+        "sezione_11_comunicazione": {"frequenza": "settimanale", "riunioni": "da concordare"},
+        "sezione_12_sensibilita": {},
     }
     brief_json_bytes = json.dumps(brief_struct, indent=2, ensure_ascii=False).encode("utf-8")
     sp = f"{user_id}/squad-arch/{project_id}/brief-strutturato.json"
@@ -1421,7 +1949,7 @@ def main():
                       "Verifica conformità DPR 380 + PRG Milano + zona A1 NAF + D.Lgs 42/2004",
                       "Edificio 1910 vincolato facciata · ristrutturazione interna · soffitti decorati preservati",
                       "analisi-regolamentare.pdf in 01-briefing/")
-    reg_md = """## ANALISI REGOLAMENTARE · ATTICO BRERA
+    reg_md = f"""## ANALISI REGOLAMENTARE · {_pn.upper()}
 
 ### NORMATIVA APPLICABILE
 1. **DPR 380/2001 art. 6-bis** · Comunicazione Inizio Lavori Asseverata (CILA)
@@ -1464,7 +1992,7 @@ def main():
 - Soprintendenza paesaggistica → 60 giorni
 - Notifica ASL → contestuale inizio lavori
 """
-    reg_pdf = gen_pdf("Analisi Regolamentare · Attico Brera", reg_md, arch_footer_main)
+    reg_pdf = gen_pdf(f"Analisi Regolamentare · {_pn}", reg_md, arch_footer_main)
     sp = f"{user_id}/squad-arch/{project_id}/analisi-regolamentare.pdf"
     reg_url = upload(client, "user-assets", sp, reg_pdf, "application/pdf")
     insert_step(client, execution_id, "@regolatorio-it", 1,
@@ -1479,7 +2007,7 @@ def main():
                       "APE preliminare + LCA materiali · Architecture 2030 mind clone (Mazria)",
                       "Zona climatica E (Milano) · 120 m² · involucro esistente · obiettivo classe energetica",
                       "APE-preliminare.pdf + LCA-materiali.pdf in 06-ingegneri/")
-    ape_md = """## APE PRELIMINARE · ATTICO BRERA
+    ape_md = f"""## APE PRELIMINARE · {_pn.upper()}
 
 ### DATI EDIFICIO
 - Anno costruzione: 1910 (involucro esistente)
@@ -1516,12 +2044,12 @@ def main():
 ### ETICHETTA
 La presente è stima preliminare. APE definitivo da emettere a fine lavori da tecnico abilitato (Cened+).
 """
-    ape_pdf = gen_pdf("APE Preliminare · Attico Brera", ape_md,
-                        f"{arch_footer_main} · per ing. termotecnico Cened+")
+    ape_pdf = gen_pdf(f"APE Preliminare · {_pn}", ape_md,
+                        f"{arch_footer_main} · per ing. termotecnico")
     sp = f"{user_id}/squad-arch/{project_id}/APE-preliminare.pdf"
     ape_url = upload(client, "user-assets", sp, ape_pdf, "application/pdf")
 
-    lca_md = """## LCA PRELIMINARE · MATERIALI ATTICO BRERA
+    lca_md = f"""## LCA PRELIMINARE · MATERIALI {_pn.upper()}
 
 ### METODOLOGIA
 EN 15978 · Building life cycle · cradle-to-grave A1-A3 (production)
@@ -1558,7 +2086,7 @@ Building targets 2030:
 - Operational: net-zero ✅ via VMC + radiante
 - Embodied: 65% reduction vs business-as-usual ✅
 """
-    lca_pdf = gen_pdf("LCA Materiali Preliminare · Attico Brera", lca_md,
+    lca_pdf = gen_pdf(f"LCA Materiali Preliminare · {_pn}", lca_md,
                         f"Mazria-style analysis · {arch_footer_main}")
     sp = f"{user_id}/squad-arch/{project_id}/LCA-materiali-preliminare.pdf"
     lca_url = upload(client, "user-assets", sp, lca_pdf, "application/pdf")
@@ -1593,12 +2121,33 @@ Building targets 2030:
         pipeline_error = (pipeline_error or "") + f" · renders FAILED: {_e}"
         handoff.info(f"⚠ renders crash: {_e}")
 
-    project_data = {"name": "Attico Brera"}
+    project_data = {
+        "name": _pn,
+        "address": _addr,
+        "client_names": _cnames,
+        "client_primary_name": _cp1,
+        "client_secondary_name": _cp2,
+        "client_primary_age": m.get("client_primary_age", "42"),
+        "client_secondary_age": m.get("client_secondary_age", "38"),
+        "client_primary_role": m.get("client_primary_role", "avvocato d'affari"),
+        "client_secondary_role": m.get("client_secondary_role", "designer gioielli"),
+        "client_reddito": m.get("reddito", "€180K/anno"),
+        "client_email": m.get("client_email", "cliente@example.com"),
+        "client_dependants": _build_dependants_str(m),
+        "client_city": _city,
+        "budget_lavori": _bgt,
+        "onorari": _on,
+        "superficie": _sup,
+        "durata_gg": _gg,
+        "inizio_cantiere": m.get("inizio_cantiere", "2026-07-01"),
+        "fine_cantiere": _dliv,
+    }
     try:
         docs = generate_all_documents(client, handoff, execution_id, user_id, project_id,
                                          project_data, moodboard.get("asset_url"), render_data,
                                          sample_input_dir=sample_input_dir,
-                                         architect_profile=profile)
+                                         architect_profile=profile,
+                                         brief_struct=brief_struct)
     except Exception as _e:
         pipeline_error = (pipeline_error or "") + f" · documents FAILED: {_e}"
         handoff.info(f"⚠ documents crash: {_e}")
@@ -1631,7 +2180,12 @@ Building targets 2030:
         _pianta_url = next((u["url"] for u in _all_qa if u["name"] == "pianta-progetto.dxf" and u["url"]), None)
         if _pianta_url:
             with _u_qa.urlopen(_pianta_url, timeout=15) as _r:
-                _tmp = Path("/tmp/qa-pianta.dxf")
+                # Additive: prefer the original /tmp path on Mac/Linux, fall
+                # back to platform tempdir on Windows where /tmp/ doesn't exist.
+                _mac_qa = Path("/tmp/qa-pianta.dxf")
+                _tmp = _mac_qa if _mac_qa.parent.exists() else (
+                    Path(tempfile.gettempdir()) / "qa-pianta.dxf"
+                )
                 _tmp.write_bytes(_r.read())
             _doc = ezdxf.readfile(str(_tmp))
             _msp = _doc.modelspace()

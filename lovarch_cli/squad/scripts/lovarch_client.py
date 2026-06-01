@@ -105,15 +105,31 @@ import urllib.request
 
 
 SECRETS_FILE = Path.home() / ".lovarch" / "secrets.env"
-LOVARCH_ROOT = Path("/Users/pablo/Lovarch")
+# Lovarch project root candidates (additive, in priority order):
+#   1. Pablo's macOS path (original — preserved so his setup keeps working)
+#   2. ~/lovarch (Linux/Windows lowercase convention)
+#   3. ~/Lovarch (capitalized variant)
+# First match wins; downstream constants and _load_secrets() walk all candidates.
+LOVARCH_ROOT_CANDIDATES = [
+    Path("/Users/pablo/Lovarch"),
+    Path.home() / "lovarch",
+    Path.home() / "Lovarch",
+]
+LOVARCH_ROOT = next(
+    (p for p in LOVARCH_ROOT_CANDIDATES if p.exists()),
+    LOVARCH_ROOT_CANDIDATES[0],
+)
 LOVARCH_ENV = LOVARCH_ROOT / ".env"
 LOVARCH_ENV_LOCAL = LOVARCH_ROOT / ".env.local"
 
 
 def _load_secrets() -> Dict[str, str]:
-    """Load from ~/.lovarch/secrets.env, /Users/pablo/Lovarch/.env, and .env.local (in priority order)."""
+    """Load from ~/.lovarch/secrets.env, then any Lovarch project .env / .env.local found across the candidate roots (in priority order)."""
     secrets: Dict[str, str] = {}
-    for path in [SECRETS_FILE, LOVARCH_ENV_LOCAL, LOVARCH_ENV]:
+    paths = [SECRETS_FILE]
+    for root in LOVARCH_ROOT_CANDIDATES:
+        paths.extend([root / ".env.local", root / ".env"])
+    for path in paths:
         if not path.exists():
             continue
         for line in path.read_text(encoding="utf-8").splitlines():
@@ -144,6 +160,14 @@ SUPABASE_KEY = (
     or _env("SUPABASE_SERVICE_ROLE_KEY")
     or _env("SUPABASE_SERVICE_KEY")
 )
+# Publishable/anon key — needed as the `apikey` header when authenticating with a
+# user JWT (the JWT goes in Authorization, but Supabase still requires apikey to
+# identify the project). service_role can play both roles, hence the fallback.
+SUPABASE_ANON_KEY = (
+    _env("VITE_SUPABASE_PUBLISHABLE_KEY")
+    or _env("SUPABASE_ANON_KEY")
+    or _env("VITE_SUPABASE_ANON_KEY")
+)
 
 
 class LovarchClientError(Exception):
@@ -158,9 +182,21 @@ class LovarchClient:
     All operations are idempotent where possible (UPSERT vs INSERT).
     """
 
-    def __init__(self, url: Optional[str] = None, key: Optional[str] = None):
+    def __init__(self, url: Optional[str] = None, key: Optional[str] = None,
+                  apikey: Optional[str] = None):
+        """
+        Args:
+            url: Supabase project URL.
+            key: token used in the `Authorization: Bearer <key>` header. Can be
+                service_role (admin) OR a user JWT (premium login).
+            apikey: value for the `apikey` header. Required when `key` is a user
+                JWT — Supabase rejects requests where `apikey` is the JWT itself
+                (it must be the project's publishable/anon key). If omitted,
+                falls back to `key` (which works when key is service_role).
+        """
         self.url = (url or SUPABASE_URL or "").rstrip("/")
         self.key = key or SUPABASE_KEY
+        self.apikey = apikey or SUPABASE_ANON_KEY or self.key
         if not self.url or not self.key:
             raise LovarchClientError(
                 "Missing SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY · "
@@ -194,7 +230,7 @@ class LovarchClient:
         except Exception:
             pass  # if decoding fails, fall through · runtime errors will surface real issue
         self.headers_json = {
-            "apikey": self.key,
+            "apikey": self.apikey,
             "Authorization": f"Bearer {self.key}",
             "Content-Type": "application/json",
             "Prefer": "return=representation",
@@ -208,6 +244,7 @@ class LovarchClient:
         method: str,
         path: str,
         body: Optional[Any] = None,
+        timeout: int = 30,
     ) -> Any:
         url = f"{self.url}{path}"
         data = json.dumps(body).encode("utf-8") if body is not None else None
@@ -215,7 +252,7 @@ class LovarchClient:
             url, data=data, method=method, headers=self.headers_json
         )
         try:
-            with urllib.request.urlopen(req, timeout=30) as r:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
                 raw = r.read().decode("utf-8")
                 return json.loads(raw) if raw else {}
         except urllib.error.HTTPError as e:
@@ -224,8 +261,8 @@ class LovarchClient:
                 f"Supabase {method} {path} failed [{e.code}]: {err}"
             ) from e
 
-    def _edge(self, function_name: str, body: Dict[str, Any]) -> Any:
-        return self._rest("POST", f"/functions/v1/{function_name}", body)
+    def _edge(self, function_name: str, body: Dict[str, Any], timeout: int = 30) -> Any:
+        return self._rest("POST", f"/functions/v1/{function_name}", body, timeout=timeout)
 
     # ------------------------------------------------------------------------
     # 1. LEADS · CRM client
