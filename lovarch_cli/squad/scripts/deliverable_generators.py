@@ -23,28 +23,161 @@ import zipfile
 # PDF · ReportLab
 # ============================================================================
 
-def gen_pdf(title: str, body_md: str, footer: str = "") -> bytes:
-    """Generate PDF from title + markdown-ish body."""
+def gen_pdf(title: str, body_md: str, footer: str = "", brand: dict = None) -> bytes:
+    """Generate PDF from title + markdown-ish body.
+
+    brand= (optional) adds branded header: logo top-right, brand color divider,
+    firm name — fetched from brand_profile on the platform.
+    brand=None → same output as before (backward compatible).
+    """
     from reportlab.lib.pagesizes import A4
     from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
     from reportlab.lib.units import cm
-    from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer
-    from reportlab.lib.enums import TA_LEFT
+    from reportlab.platypus import (SimpleDocTemplate, Paragraph, Spacer,
+                                    Table, TableStyle, HRFlowable)
+    from reportlab.lib.enums import TA_LEFT, TA_RIGHT
+    from reportlab.lib import colors
+    import urllib.request
+    import tempfile
+    import os
+    from datetime import datetime, timezone
+
+    # --- Brand extraction (graceful fallback if brand is empty/None) ---
+    primary_hex = "#A16207"
+    brand_name = ""
+    logo_path = None
+    brand_font = "Helvetica"
+
+    def _lum(h):
+        """Relative luminance of a hex color."""
+        h = h.lstrip("#")
+        r, g, b = int(h[0:2], 16) / 255, int(h[2:4], 16) / 255, int(h[4:6], 16) / 255
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+    if brand:
+        palette = brand.get("palette", [])
+        if palette:
+            # Extract hex strings (support both plain strings and {"color":"#..."} dicts)
+            hexes = []
+            for entry in palette:
+                if isinstance(entry, dict):
+                    h = entry.get("color", "") or entry.get("hex", "")
+                elif isinstance(entry, str):
+                    h = entry
+                else:
+                    h = ""
+                if h.startswith("#") and len(h) >= 7:
+                    hexes.append(h)
+            if hexes:
+                # Pick the darkest color with luminance in [0.05, 0.65] as accent
+                # — avoids invisible near-whites and near-blacks
+                candidates = [(h, _lum(h)) for h in hexes if 0.05 <= _lum(h) <= 0.65]
+                if candidates:
+                    primary_hex = min(candidates, key=lambda x: x[1])[0]
+                else:
+                    # fallback: just use the first one that isn't too light
+                    non_light = [h for h in hexes if _lum(h) < 0.80]
+                    primary_hex = non_light[0] if non_light else hexes[0]
+
+        # Font: try to register brand font from system; fall back to Helvetica
+        raw_font = (brand.get("fonts") or {}).get("title") or (brand.get("fonts") or {}).get("text") or ""
+        if raw_font:
+            from reportlab.pdfbase import pdfmetrics
+            from reportlab.pdfbase.ttfonts import TTFont
+            import glob
+            font_name_clean = raw_font.strip()
+            # Check Windows system fonts
+            win_fonts = r"C:\Windows\Fonts"
+            candidates_ttf = (
+                glob.glob(f"{win_fonts}\\{font_name_clean}*.ttf") +
+                glob.glob(f"{win_fonts}\\{font_name_clean.lower()}*.ttf") +
+                glob.glob(f"{win_fonts}\\{font_name_clean.replace(' ', '')}*.ttf")
+            )
+            if candidates_ttf:
+                try:
+                    pdfmetrics.registerFont(TTFont(font_name_clean, candidates_ttf[0]))
+                    brand_font = font_name_clean
+                except Exception:
+                    pass
+
+        brand_name = (brand.get("name") or "").strip()
+        logo_url = brand.get("logo_url", "")
+        if logo_url:
+            try:
+                tmp = tempfile.NamedTemporaryFile(suffix=".png", delete=False)
+                urllib.request.urlretrieve(logo_url, tmp.name)
+                tmp.close()
+                logo_path = tmp.name
+            except Exception:
+                logo_path = None
+
+    primary_color = colors.HexColor(primary_hex)
+    W, _ = A4
+    usable_w = W - 4 * cm
 
     buf = BytesIO()
-    doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=2*cm, rightMargin=2*cm,
-                              topMargin=2*cm, bottomMargin=2*cm)
+    doc = SimpleDocTemplate(buf, pagesize=A4,
+                            leftMargin=2*cm, rightMargin=2*cm,
+                            topMargin=1.5*cm, bottomMargin=2*cm)
     styles = getSampleStyleSheet()
-    title_style = ParagraphStyle("title", parent=styles["Title"], fontSize=20,
-                                   textColor="#A16207", spaceAfter=20)
-    h2_style = ParagraphStyle("h2", parent=styles["Heading2"], fontSize=14,
-                                textColor="#A16207", spaceAfter=12, spaceBefore=8)
+    _bold_font = (brand_font + "-Bold") if brand_font != "Helvetica" else "Helvetica-Bold"
+    # Safety: verify bold variant exists, fall back to Helvetica-Bold
+    from reportlab.pdfbase import pdfmetrics as _pm
+    if _bold_font not in _pm.getRegisteredFontNames():
+        _bold_font = "Helvetica-Bold"
+    if brand_font not in _pm.getRegisteredFontNames():
+        brand_font = "Helvetica"
+    title_style = ParagraphStyle("title", parent=styles["Title"], fontSize=18,
+                                 fontName=_bold_font, textColor=primary_color, spaceAfter=14)
+    h2_style = ParagraphStyle("h2", parent=styles["Heading2"], fontSize=13,
+                              fontName=_bold_font, textColor=primary_color,
+                              spaceAfter=10, spaceBefore=8)
     body_style = ParagraphStyle("body", parent=styles["BodyText"], fontSize=10,
-                                  leading=14, alignment=TA_LEFT)
+                                fontName=brand_font, leading=14, alignment=TA_LEFT)
     footer_style = ParagraphStyle("footer", parent=styles["Italic"], fontSize=8,
-                                    textColor="#666666")
+                                  textColor="#666666")
 
-    elems = [Paragraph(title, title_style), Spacer(1, 0.4*cm)]
+    elems = []
+
+    # --- Branded header (only when brand dict is supplied) ---
+    if brand:
+        today_str = datetime.now(timezone.utc).strftime("%d/%m/%Y")
+
+        if logo_path:
+            from reportlab.platypus import Image as RLImage
+            left_cell = RLImage(logo_path, width=3.5*cm, height=1.8*cm, kind="bound")
+        elif brand_name:
+            left_cell = Paragraph(
+                f'<font color="{primary_hex}" size="14"><b>{brand_name}</b></font>',
+                ParagraphStyle("logo_txt", alignment=TA_LEFT, spaceAfter=0, spaceBefore=0),
+            )
+        else:
+            left_cell = ""
+
+        right_cell = Paragraph(
+            f'<font color="#888888" size="8">{today_str}</font>',
+            ParagraphStyle("date_r", alignment=TA_RIGHT, spaceAfter=0, spaceBefore=0),
+        )
+
+        hdr = Table(
+            [[left_cell, right_cell]],
+            colWidths=[usable_w * 0.75, usable_w * 0.25],
+            rowHeights=[1.8 * cm],
+        )
+        hdr.setStyle(TableStyle([
+            ("VALIGN", (0, 0), (-1, -1), "BOTTOM"),
+            ("ALIGN", (1, 0), (1, 0), "RIGHT"),
+            ("LEFTPADDING", (0, 0), (-1, -1), 0),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 0),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+        ]))
+        elems.append(hdr)
+        elems.append(HRFlowable(width="100%", thickness=2,
+                                color=primary_color, spaceAfter=10))
+
+    elems.append(Paragraph(title, title_style))
+    elems.append(Spacer(1, 0.4*cm))
+
     for line in body_md.split("\n"):
         ls = line.strip()
         if not ls:
@@ -54,11 +187,23 @@ def gen_pdf(title: str, body_md: str, footer: str = "") -> bytes:
         elif ls.startswith("### "):
             elems.append(Paragraph(f"<b>{ls[4:]}</b>", body_style))
         else:
-            elems.append(Paragraph(ls.replace("**", "<b>", 1).replace("**", "</b>", 1), body_style))
+            elems.append(Paragraph(
+                ls.replace("**", "<b>", 1).replace("**", "</b>", 1),
+                body_style,
+            ))
+
     if footer:
         elems.append(Spacer(1, 1*cm))
         elems.append(Paragraph(footer, footer_style))
+
     doc.build(elems)
+
+    if logo_path and os.path.exists(logo_path):
+        try:
+            os.unlink(logo_path)
+        except Exception:
+            pass
+
     return buf.getvalue()
 
 
@@ -67,16 +212,32 @@ def gen_pdf(title: str, body_md: str, footer: str = "") -> bytes:
 # ============================================================================
 
 def gen_xlsx(headers: List[str], rows: List[List[Any]], sheet_name: str = "Sheet1",
-              col_widths: Dict[int, int] = None) -> bytes:
+              col_widths: Dict[int, int] = None, brand: dict = None) -> bytes:
     from openpyxl import Workbook
     from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
+
+    # Extract brand accent color (same logic as gen_pdf)
+    accent = "A16207"
+    if brand:
+        def _lum(h):
+            h = h.lstrip("#")
+            r, g, b = int(h[0:2],16)/255, int(h[2:4],16)/255, int(h[4:6],16)/255
+            return 0.2126*r + 0.7152*g + 0.0722*b
+        palette = brand.get("palette", [])
+        hexes = []
+        for e in palette:
+            h = (e.get("color") or e.get("hex","")) if isinstance(e,dict) else (e if isinstance(e,str) else "")
+            if h.startswith("#") and len(h)>=7: hexes.append(h.lstrip("#"))
+        if hexes:
+            cands = [h for h in hexes if 0.05 <= _lum(h) <= 0.65]
+            accent = min(cands, key=_lum) if cands else hexes[0]
 
     wb = Workbook()
     ws = wb.active
     ws.title = sheet_name[:31]
-    fill = PatternFill(start_color="A16207", end_color="A16207", fill_type="solid")
+    fill = PatternFill(start_color=accent, end_color=accent, fill_type="solid")
     fnt = Font(color="FFFFFF", bold=True, size=11)
-    border = Border(bottom=Side(border_style="thin", color="A16207"))
+    border = Border(bottom=Side(border_style="thin", color=accent))
     for ci, h in enumerate(headers, 1):
         c = ws.cell(row=1, column=ci, value=h)
         c.fill = fill; c.font = fnt
@@ -220,7 +381,8 @@ def gen_html_presentation(project_data: Dict[str, Any], moodboard_url: str,
                             pinterest_urls: Optional[List[Tuple[str, str]]] = None,
                             color_palette: Optional[List[Dict]] = None,
                             docs_by_category: Optional[Dict[str, List[Dict]]] = None,
-                            architect_profile: Optional[Dict[str, Any]] = None) -> str:
+                            architect_profile: Optional[Dict[str, Any]] = None,
+                            ba_pairs: Optional[List[Tuple[str, str, str]]] = None) -> str:
     """Generate FULL visual presentation HTML with DS V8.
 
     Sections (in order):
@@ -245,6 +407,36 @@ def gen_html_presentation(project_data: Dict[str, Any], moodboard_url: str,
     creds = profile.get("italian_credentials", {})
     style_data = profile.get("style", {})
 
+    # Brand colors for HTML — pick best accent from palette (darkest non-light)
+    def _hex_lum(h):
+        h = h.lstrip("#")
+        r, g, b = int(h[0:2], 16)/255, int(h[2:4], 16)/255, int(h[4:6], 16)/255
+        return 0.2126*r + 0.7152*g + 0.0722*b
+
+    def _hex_lighten(h, factor=0.3):
+        h = h.lstrip("#")
+        r = min(255, int(int(h[0:2], 16) + (255 - int(h[0:2], 16)) * factor))
+        g = min(255, int(int(h[2:4], 16) + (255 - int(h[2:4], 16)) * factor))
+        b = min(255, int(int(h[4:6], 16) + (255 - int(h[4:6], 16)) * factor))
+        return f"#{r:02X}{g:02X}{b:02X}"
+
+    _brand_palette_raw = brand.get("palette", [])
+    _brand_hexes = []
+    for _e in _brand_palette_raw:
+        _h = (_e.get("color") or _e.get("hex") or "") if isinstance(_e, dict) else (_e if isinstance(_e, str) else "")
+        if _h.startswith("#") and len(_h) >= 7:
+            _brand_hexes.append(_h)
+
+    _accent = "#A16207"  # default gold
+    if _brand_hexes:
+        _cands = [h for h in _brand_hexes if 0.05 <= _hex_lum(h) <= 0.65]
+        _accent = min(_cands, key=_hex_lum) if _cands else _brand_hexes[0]
+    _accent_light = _hex_lighten(_accent, 0.25)
+    _h = _accent.lstrip("#")
+    _accent_r, _accent_g, _accent_b = int(_h[0:2], 16), int(_h[2:4], 16), int(_h[4:6], 16)
+    _accent_rgba8 = f"rgba({_accent_r},{_accent_g},{_accent_b},0.08)"
+    _brand_font = (brand.get("fonts") or {}).get("title") or (brand.get("fonts") or {}).get("text") or "Inter"
+
     # Architect derived strings
     arch_name_h = profile.get("full_name") or "[Architetto]"
     arch_company_h = profile.get("company_name") or brand.get("name") or ""
@@ -261,6 +453,44 @@ def gen_html_presentation(project_data: Dict[str, Any], moodboard_url: str,
             arch_address_h += f", {fiscal.get('postal_code', '')} {fiscal['city']}"
         if fiscal.get("country"):
             arch_address_h += f" ({fiscal['country']})"
+
+    # Derive project + client strings from project_data (populated from parsed briefing)
+    _pname = project_data.get("name", "Progetto")
+    _cnames = project_data.get("client_names", "Cliente")
+    _cp1 = project_data.get("client_primary_name", _cnames.split(" & ")[0])
+    _cp2_raw = project_data.get("client_secondary_name", "")
+    _cp1_first = _cp1.split()[0] if _cp1 else "Cliente"
+    _cp2_first = _cp2_raw.split()[0] if _cp2_raw else ""
+    _indirizzo = project_data.get("address", "")
+    _superficie = project_data.get("superficie", 120)
+    _budget_lavori = project_data.get("budget_lavori", 180000)
+    _durata_gg = project_data.get("durata_gg", 90)
+    _city = project_data.get("client_city", "")
+    _cp1_age = project_data.get("client_primary_age", "")
+    _cp1_role = project_data.get("client_primary_role", "")
+    _cp2_age = project_data.get("client_secondary_age", "")
+    _cp2_role = project_data.get("client_secondary_role", "")
+    _reddito = project_data.get("client_reddito", "")
+    _email = project_data.get("client_email", "")
+    _dependants = project_data.get("client_dependants", "")
+    _initials = "".join(w[0].upper() for w in _cp1.split()[:2]) if _cp1 else "C"
+    # Split project name for h1 display: first word normal, rest in em
+    _pn_words = _pname.split(None, 1)
+    _h1_main = _pn_words[0] if len(_pn_words) > 1 else ""
+    _h1_em = _pn_words[1] if len(_pn_words) > 1 else _pname
+    _chip_loc = f"📍 {_city}" if _city else "📍 Progetto"
+    _budget_k = f"€{_budget_lavori//1000}K"
+    _family_title = f"Famiglia {_cp1.split()[-1]}" if _cp1 else "Il Cliente"
+    _profile_rows = ""
+    if _cp1_first:
+        _profile_rows += f'\n      <div class="profile-row"><span class="label">{_cp1_first}</span><span class="value">{_cp1_age + " · " if _cp1_age else ""}{_cp1_role}</span></div>'
+    if _cp2_first:
+        _profile_rows += f'\n      <div class="profile-row"><span class="label">{_cp2_first}</span><span class="value">{_cp2_age + " · " if _cp2_age else ""}{_cp2_role}</span></div>'
+    if _reddito:
+        _profile_rows += f'\n      <div class="profile-row"><span class="label">Reddito</span><span class="value">{_reddito}</span></div>'
+    if _email:
+        _profile_rows += f'\n      <div class="profile-row"><span class="label">Email</span><span class="value" style="font-size: 11px;">{_email}</span></div>'
+    _profile_rows += '\n      <div class="profile-row"><span class="label">Stato</span><span class="value" style="color: var(--emerald);">✓ Contratto firmato</span></div>'
 
     color_palette = color_palette or [
         {"hex": "#D4CBC0", "name": "Beige caldo", "usage": "Pareti", "percentage": 30},
@@ -288,28 +518,26 @@ def gen_html_presentation(project_data: Dict[str, Any], moodboard_url: str,
         for ambiente, url in render_urls
     )
 
-    # Before/after pairs (match foto with corresponding render by ambiente)
-    foto_by_room = {}
-    for name, url in foto_urls:
-        # 03-soggiorno.jpg → soggiorno
-        slug = name.split(".")[0].split("-", 1)[-1] if "-" in name else name
-        foto_by_room[slug] = (name, url)
-
-    ba_pairs = []
-    for ambiente, render_url in render_urls:
-        room_slug = ambiente.replace("-progetto", "")
-        if room_slug in foto_by_room:
-            foto_name, foto_url = foto_by_room[room_slug]
-            ba_pairs.append((room_slug, foto_url, render_url))
+    # Before/after pairs — use explicit ba_pairs if provided, else fall back to index pairing
+    if not ba_pairs:
+        ba_pairs = []
+        for i, (ambiente, render_url) in enumerate(render_urls):
+            room_label = ambiente.replace("-progetto", "").replace("-", " ").title()
+            if i < len(foto_urls):
+                _, foto_url = foto_urls[i]
+                ba_pairs.append((room_label, foto_url, render_url))
 
     ba_cards = "\n".join(f"""
     <div class="ba-card">
-      <div class="ba-header">{slug.replace("-", " ").title()}</div>
-      <div class="ba-grid">
-        <div class="ba-side"><span class="ba-tag tag-before">PRIMA · 1980s</span><img src="{f}" alt="before"/></div>
-        <div class="ba-side"><span class="ba-tag tag-after">DOPO · progetto</span><img src="{r}" alt="after"/></div>
+      <div class="ba-header">{label}</div>
+      <div class="ba-slider" data-slider>
+        <img class="ba-img ba-img-after" src="{r}" alt="dopo"/>
+        <img class="ba-img ba-img-before" src="{f}" alt="prima"/>
+        <div class="ba-handle"></div>
+        <span class="ba-tag ba-tag-before">PRIMA</span>
+        <span class="ba-tag ba-tag-after">DOPO</span>
       </div>
-    </div>""" for slug, f, r in ba_pairs)
+    </div>""" for label, f, r in ba_pairs)
 
     palette_swatches = "\n".join(
         f'<div class="swatch"><div class="swatch-color" style="background:{c["hex"]}"></div>'
@@ -394,44 +622,6 @@ def gen_html_presentation(project_data: Dict[str, Any], moodboard_url: str,
           <div class="cat-items">{items}</div>
         </div>"""
 
-    # Derive project + client strings from project_data (populated from parsed briefing)
-    _pname = project_data.get("name", "Progetto")
-    _cnames = project_data.get("client_names", "Cliente")
-    _cp1 = project_data.get("client_primary_name", _cnames.split(" & ")[0])
-    _cp2_raw = project_data.get("client_secondary_name", "")
-    _cp1_first = _cp1.split()[0] if _cp1 else "Cliente"
-    _cp2_first = _cp2_raw.split()[0] if _cp2_raw else ""
-    _indirizzo = project_data.get("address", "")
-    _superficie = project_data.get("superficie", 120)
-    _budget_lavori = project_data.get("budget_lavori", 180000)
-    _durata_gg = project_data.get("durata_gg", 90)
-    _city = project_data.get("client_city", "")
-    _cp1_age = project_data.get("client_primary_age", "")
-    _cp1_role = project_data.get("client_primary_role", "")
-    _cp2_age = project_data.get("client_secondary_age", "")
-    _cp2_role = project_data.get("client_secondary_role", "")
-    _reddito = project_data.get("client_reddito", "")
-    _email = project_data.get("client_email", "")
-    _dependants = project_data.get("client_dependants", "")
-    _initials = "".join(w[0].upper() for w in _cp1.split()[:2]) if _cp1 else "C"
-    # Split project name for h1 display: first word normal, rest in em
-    _pn_words = _pname.split(None, 1)
-    _h1_main = _pn_words[0] if len(_pn_words) > 1 else ""
-    _h1_em = _pn_words[1] if len(_pn_words) > 1 else _pname
-    _chip_loc = f"📍 {_city}" if _city else "📍 Progetto"
-    _budget_k = f"€{_budget_lavori//1000}K"
-    _family_title = f"Famiglia {_cp1.split()[-1]}" if _cp1 else "Il Cliente"
-    _profile_rows = ""
-    if _cp1_first:
-        _profile_rows += f'\n      <div class="profile-row"><span class="label">{_cp1_first}</span><span class="value">{_cp1_age + " · " if _cp1_age else ""}{_cp1_role}</span></div>'
-    if _cp2_first:
-        _profile_rows += f'\n      <div class="profile-row"><span class="label">{_cp2_first}</span><span class="value">{_cp2_age + " · " if _cp2_age else ""}{_cp2_role}</span></div>'
-    if _reddito:
-        _profile_rows += f'\n      <div class="profile-row"><span class="label">Reddito</span><span class="value">{_reddito}</span></div>'
-    if _email:
-        _profile_rows += f'\n      <div class="profile-row"><span class="label">Email</span><span class="value" style="font-size: 11px;">{_email}</span></div>'
-    _profile_rows += '\n      <div class="profile-row"><span class="label">Stato</span><span class="value" style="color: var(--emerald);">✓ Contratto firmato</span></div>'
-
     return f"""<!DOCTYPE html>
 <html lang="it"><head>
 <meta charset="UTF-8">
@@ -446,9 +636,9 @@ def gen_html_presentation(project_data: Dict[str, Any], moodboard_url: str,
   --card: #FFFFFF;
   --text: #18181B;
   --text-muted: #71717A;
-  --gold: #A16207;
-  --gold-light: #CA8A04;
-  --gold-bg: rgba(161,98,7,0.08);
+  --gold: {_accent};
+  --gold-light: {_accent_light};
+  --gold-bg: {_accent_rgba8};
   --emerald: #10B981;
   --amber: #F59E0B;
   --red: #EF4444;
@@ -463,7 +653,7 @@ body {{ background: var(--bg); color: var(--text); font-family: 'Inter', sans-se
 
 /* HERO */
 .hero {{
-  background: linear-gradient(135deg, #18181B 0%, #2A1810 50%, #A16207 100%);
+  background: linear-gradient(135deg, #18181B 0%, #2A1810 50%, {_accent} 100%);
   color: white;
   padding: 80px 40px 60px;
   position: relative;
@@ -532,16 +722,20 @@ section.block {{ padding: 60px 40px; max-width: 1200px; margin: 0 auto; }}
 .swatch-meta {{ font-size: 11px; color: var(--text-muted); margin-top: 2px; }}
 .swatch-usage {{ font-size: 11px; color: var(--text-muted); margin-top: 2px; font-style: italic; }}
 
-/* BEFORE/AFTER */
-.ba-grid-wrap {{ display: grid; gap: 24px; }}
-.ba-card {{ background: var(--card); border: 1px solid var(--border); border-radius: 16px; overflow: hidden; }}
+/* BEFORE/AFTER SLIDER */
+.ba-grid-wrap {{ display: grid; gap: 32px; }}
+.ba-card {{ background: var(--card); border: 1px solid var(--border); border-radius: 16px; overflow: hidden; box-shadow: 0 4px 24px rgba(0,0,0,0.07); }}
 .ba-header {{ padding: 14px 20px; background: linear-gradient(90deg, var(--gold-bg) 0%, transparent 100%); font-family: 'Outfit'; font-weight: 600; font-size: 16px; }}
-.ba-grid {{ display: grid; grid-template-columns: 1fr 1fr; }}
-.ba-side {{ position: relative; }}
-.ba-side img {{ width: 100%; aspect-ratio: 4/3; object-fit: cover; display: block; }}
-.ba-tag {{ position: absolute; top: 12px; left: 12px; padding: 4px 10px; border-radius: 6px; font-family: 'DM Sans'; font-size: 11px; font-weight: 600; letter-spacing: 0.05em; }}
-.tag-before {{ background: rgba(0,0,0,0.7); color: white; }}
-.tag-after {{ background: var(--gold); color: white; }}
+.ba-slider {{ position: relative; width: 100%; aspect-ratio: 16/9; overflow: hidden; cursor: ew-resize; user-select: none; }}
+.ba-slider .ba-img {{ position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; pointer-events: none; }}
+.ba-slider .ba-img-before {{ z-index: 2; clip-path: inset(0 50% 0 0); transition: clip-path 0s; }}
+.ba-slider .ba-img-after {{ z-index: 1; }}
+.ba-handle {{ position: absolute; top: 0; bottom: 0; left: 50%; z-index: 3; width: 3px; background: white; transform: translateX(-50%); pointer-events: none; box-shadow: 0 0 8px rgba(0,0,0,0.4); }}
+.ba-handle::before {{ content: ''; position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); width: 40px; height: 40px; background: white; border-radius: 50%; box-shadow: 0 2px 12px rgba(0,0,0,0.3); display: flex; align-items: center; justify-content: center; }}
+.ba-handle::after {{ content: '◀ ▶'; position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); font-size: 10px; color: #333; letter-spacing: -2px; pointer-events: none; }}
+.ba-tag {{ position: absolute; padding: 5px 12px; border-radius: 6px; font-family: 'DM Sans'; font-size: 11px; font-weight: 700; letter-spacing: 0.06em; z-index: 4; top: 14px; }}
+.ba-tag-before {{ left: 14px; background: rgba(0,0,0,0.72); color: white; }}
+.ba-tag-after {{ right: 14px; background: {_accent}; color: white; }}
 
 /* RENDERS */
 .renders-grid {{ display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 16px; }}
@@ -606,6 +800,7 @@ footer .links {{ display: flex; gap: 24px; flex-wrap: wrap; margin-top: 24px; op
 
 <section class="hero">
   <div class="hero-inner">
+    {f'<div style="margin-bottom:28px;"><img src="{arch_logo}" alt="{arch_company_h}" style="max-height:56px;max-width:180px;object-fit:contain;filter:brightness(0) invert(1);opacity:0.92;"/></div>' if arch_logo else f'<div style="margin-bottom:28px;font-family:\'DM Sans\';font-size:18px;font-weight:700;letter-spacing:0.08em;opacity:0.9;">{arch_company_h.upper()}</div>'}
     <div class="chip">{_chip_loc}</div>
     <h1>{_h1_main} <em>{_h1_em}</em></h1>
     <div class="subtitle">{_cnames}{" · " + _indirizzo if _indirizzo else ""}</div>
@@ -808,6 +1003,47 @@ footer .links {{ display: flex; gap: 24px; flex-wrap: wrap; margin-top: 24px; op
   </div>
 </footer>
 
+<script>
+(function() {{
+  // Before/After comparison slider
+  document.querySelectorAll('[data-slider]').forEach(function(slider) {{
+    var before = slider.querySelector('.ba-img-before');
+    var handle = slider.querySelector('.ba-handle');
+    var pos = 0.5;
+
+    function setPos(x) {{
+      var rect = slider.getBoundingClientRect();
+      pos = Math.max(0.02, Math.min(0.98, (x - rect.left) / rect.width));
+      var pct = (pos * 100).toFixed(1);
+      before.style.clipPath = 'inset(0 ' + (100 - pos * 100).toFixed(1) + '% 0 0)';
+      handle.style.left = pct + '%';
+    }}
+
+    var dragging = false;
+    slider.addEventListener('mousedown', function(e) {{ dragging = true; setPos(e.clientX); e.preventDefault(); }});
+    window.addEventListener('mousemove', function(e) {{ if (dragging) setPos(e.clientX); }});
+    window.addEventListener('mouseup', function() {{ dragging = false; }});
+    slider.addEventListener('touchstart', function(e) {{ dragging = true; setPos(e.touches[0].clientX); }}, {{passive:true}});
+    window.addEventListener('touchmove', function(e) {{ if (dragging) setPos(e.touches[0].clientX); }}, {{passive:true}});
+    window.addEventListener('touchend', function() {{ dragging = false; }});
+
+    // Animate intro: slide from 0 to 50%
+    slider.addEventListener('mouseenter', function() {{
+      if (Math.abs(pos - 0.5) < 0.02) {{
+        var start = null;
+        function animate(ts) {{
+          if (!start) start = ts;
+          var p = Math.min(1, (ts - start) / 600);
+          var eased = p < 0.5 ? 2*p*p : -1+(4-2*p)*p;
+          setPos(slider.getBoundingClientRect().left + slider.offsetWidth * (0.05 + eased * 0.45));
+          if (p < 1) requestAnimationFrame(animate);
+        }}
+        requestAnimationFrame(animate);
+      }}
+    }});
+  }});
+}})();
+</script>
 </body></html>"""
 
 

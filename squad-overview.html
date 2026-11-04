@@ -1,0 +1,1156 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Squad Architettura Progetto — Lovarch · 17 agenti</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@400;700;900&family=Outfit:wght@300;400;600&family=Inter:wght@300;400;500;600&family=DM+Sans:wght@400;500;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg-0: #09090B;
+    --bg-1: #18181B;
+    --bg-2: #27272A;
+    --bg-3: #3F3F46;
+    --gold: #A16207;
+    --gold-bright: #D97706;
+    --gold-soft: #FEF3C7;
+    --text-0: #FAFAFA;
+    --text-1: #D4D4D8;
+    --text-2: #A1A1AA;
+    --text-3: #71717A;
+    --tier-0: #DC2626;
+    --tier-1: #A16207;
+    --tier-2: #16A34A;
+    --tier-0-soft: rgba(220, 38, 38, 0.12);
+    --tier-1-soft: rgba(161, 98, 7, 0.14);
+    --tier-2-soft: rgba(22, 163, 74, 0.12);
+    --border: rgba(212, 212, 216, 0.10);
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    background: var(--bg-0);
+    color: var(--text-1);
+    font-family: 'Inter', system-ui, sans-serif;
+    font-weight: 300;
+    line-height: 1.6;
+    min-height: 100vh;
+    padding: 32px 24px 96px;
+  }
+
+  .container { max-width: 1280px; margin: 0 auto; }
+
+  /* ============ HEADER ============ */
+  header {
+    border-bottom: 1px solid var(--border);
+    padding-bottom: 48px;
+    margin-bottom: 56px;
+  }
+
+  .eyebrow {
+    font-family: 'Outfit', sans-serif;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.18em;
+    text-transform: uppercase;
+    color: var(--gold-bright);
+    margin-bottom: 16px;
+  }
+
+  h1 {
+    font-family: 'Playfair Display', serif;
+    font-weight: 900;
+    font-size: clamp(40px, 6vw, 72px);
+    line-height: 1.05;
+    color: var(--text-0);
+    margin-bottom: 20px;
+    letter-spacing: -0.02em;
+  }
+
+  h1 .accent { color: var(--gold-bright); font-style: italic; }
+
+  .lead {
+    font-family: 'Outfit', sans-serif;
+    font-weight: 300;
+    font-size: clamp(16px, 1.6vw, 20px);
+    color: var(--text-2);
+    max-width: 720px;
+    margin-bottom: 32px;
+  }
+
+  .meta-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 32px;
+    margin-top: 28px;
+  }
+
+  .meta {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    font-family: 'DM Sans', sans-serif;
+  }
+
+  .meta-label {
+    font-size: 11px;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--text-3);
+  }
+
+  .meta-value {
+    font-weight: 700;
+    font-size: 16px;
+    color: var(--text-0);
+  }
+
+  .meta-value .em { color: var(--gold-bright); }
+
+  /* ============ HOW IT WORKS ============ */
+  .how-it-works {
+    background: linear-gradient(180deg, var(--bg-1) 0%, transparent 100%);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 32px 36px;
+    margin-bottom: 56px;
+  }
+
+  .how-it-works h2 {
+    font-family: 'Playfair Display', serif;
+    font-size: 28px;
+    font-weight: 700;
+    color: var(--text-0);
+    margin-bottom: 8px;
+  }
+
+  .how-it-works .sub {
+    font-family: 'Outfit', sans-serif;
+    color: var(--text-2);
+    margin-bottom: 28px;
+    font-size: 15px;
+  }
+
+  .flow {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    gap: 16px;
+  }
+
+  .flow-step {
+    background: var(--bg-2);
+    border-radius: 10px;
+    padding: 18px 18px;
+    border-left: 3px solid var(--gold);
+    position: relative;
+  }
+
+  .flow-step .num {
+    font-family: 'DM Sans', sans-serif;
+    font-weight: 700;
+    font-size: 11px;
+    color: var(--gold-bright);
+    letter-spacing: 0.1em;
+    margin-bottom: 6px;
+  }
+
+  .flow-step .title {
+    font-family: 'Outfit', sans-serif;
+    font-weight: 600;
+    font-size: 14px;
+    color: var(--text-0);
+    margin-bottom: 6px;
+  }
+
+  .flow-step .body {
+    font-size: 13px;
+    color: var(--text-2);
+    line-height: 1.45;
+  }
+
+  /* ============ FILTERS ============ */
+  .filters {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin-bottom: 32px;
+    align-items: center;
+  }
+
+  .filter-label {
+    font-family: 'Outfit', sans-serif;
+    font-size: 12px;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--text-3);
+    margin-right: 8px;
+  }
+
+  .filter-btn {
+    background: transparent;
+    border: 1px solid var(--border);
+    color: var(--text-2);
+    padding: 8px 16px;
+    border-radius: 999px;
+    font-family: 'DM Sans', sans-serif;
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: all 0.18s;
+    min-height: 36px;
+  }
+
+  .filter-btn:hover {
+    color: var(--text-0);
+    border-color: var(--gold);
+  }
+
+  .filter-btn.active {
+    background: var(--gold);
+    border-color: var(--gold);
+    color: var(--text-0);
+  }
+
+  .filter-btn[data-tier="0"].active { background: var(--tier-0); border-color: var(--tier-0); }
+  .filter-btn[data-tier="2"].active { background: var(--tier-2); border-color: var(--tier-2); }
+
+  .search-box {
+    flex: 1;
+    min-width: 220px;
+    background: var(--bg-1);
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    padding: 0 18px;
+    color: var(--text-0);
+    font-family: 'Inter', sans-serif;
+    font-size: 14px;
+    min-height: 36px;
+  }
+
+  .search-box:focus {
+    outline: none;
+    border-color: var(--gold);
+  }
+
+  /* ============ AGENT GRID ============ */
+  .agent-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+    gap: 20px;
+  }
+
+  .agent-card {
+    background: var(--bg-1);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 24px;
+    cursor: pointer;
+    transition: all 0.22s ease;
+    position: relative;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .agent-card::before {
+    content: '';
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    width: 4px;
+    background: var(--gold);
+    transition: width 0.22s;
+  }
+
+  .agent-card[data-tier="0"]::before { background: var(--tier-0); }
+  .agent-card[data-tier="2"]::before { background: var(--tier-2); }
+
+  .agent-card:hover {
+    border-color: var(--gold);
+    transform: translateY(-3px);
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.4);
+  }
+
+  .agent-card:hover::before { width: 6px; }
+
+  .agent-card.hidden { display: none; }
+
+  .agent-header {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    margin-bottom: 14px;
+  }
+
+  .agent-icon {
+    font-size: 32px;
+    width: 52px;
+    height: 52px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--bg-2);
+    border-radius: 12px;
+    flex-shrink: 0;
+  }
+
+  .agent-name {
+    font-family: 'Playfair Display', serif;
+    font-weight: 700;
+    font-size: 20px;
+    color: var(--text-0);
+    line-height: 1.1;
+    margin-bottom: 4px;
+  }
+
+  .agent-id {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 11px;
+    color: var(--gold-bright);
+  }
+
+  .agent-title {
+    font-family: 'Outfit', sans-serif;
+    font-size: 13px;
+    color: var(--text-2);
+    line-height: 1.4;
+    margin-bottom: 14px;
+    min-height: 38px;
+  }
+
+  .agent-badges {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-bottom: 14px;
+  }
+
+  .badge {
+    font-family: 'DM Sans', sans-serif;
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    padding: 4px 9px;
+    border-radius: 999px;
+    background: var(--bg-2);
+    color: var(--text-2);
+  }
+
+  .badge.tier-0 { background: var(--tier-0-soft); color: var(--tier-0); }
+  .badge.tier-1 { background: var(--tier-1-soft); color: var(--gold-bright); }
+  .badge.tier-2 { background: var(--tier-2-soft); color: var(--tier-2); }
+
+  .badge.clone {
+    background: rgba(217, 119, 6, 0.16);
+    color: var(--gold-bright);
+  }
+
+  .agent-pitch {
+    font-size: 14px;
+    color: var(--text-1);
+    line-height: 1.55;
+    margin-bottom: 16px;
+    flex: 1;
+  }
+
+  .expand-hint {
+    font-family: 'DM Sans', sans-serif;
+    font-size: 12px;
+    color: var(--text-3);
+    border-top: 1px solid var(--border);
+    padding-top: 14px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+
+  .expand-hint .arrow {
+    color: var(--gold-bright);
+    font-weight: 700;
+  }
+
+  /* ============ MODAL ============ */
+  .modal-overlay {
+    position: fixed;
+    inset: 0;
+    background: rgba(9, 9, 11, 0.85);
+    backdrop-filter: blur(8px);
+    z-index: 100;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+  }
+
+  .modal-overlay.open { display: flex; }
+
+  .modal {
+    background: var(--bg-1);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    max-width: 880px;
+    width: 100%;
+    max-height: 90vh;
+    overflow-y: auto;
+    position: relative;
+    padding: 40px 44px;
+  }
+
+  .modal-close {
+    position: absolute;
+    top: 20px;
+    right: 20px;
+    background: var(--bg-2);
+    border: 1px solid var(--border);
+    color: var(--text-1);
+    width: 36px;
+    height: 36px;
+    border-radius: 50%;
+    cursor: pointer;
+    font-size: 18px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: all 0.2s;
+  }
+
+  .modal-close:hover {
+    background: var(--gold);
+    border-color: var(--gold);
+    color: var(--text-0);
+  }
+
+  .modal-icon {
+    font-size: 48px;
+    width: 76px;
+    height: 76px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--bg-2);
+    border-radius: 16px;
+    margin-bottom: 20px;
+  }
+
+  .modal h2 {
+    font-family: 'Playfair Display', serif;
+    font-size: 36px;
+    font-weight: 700;
+    color: var(--text-0);
+    line-height: 1.05;
+    margin-bottom: 8px;
+  }
+
+  .modal .modal-title-sub {
+    font-family: 'Outfit', sans-serif;
+    color: var(--gold-bright);
+    font-size: 15px;
+    margin-bottom: 20px;
+  }
+
+  .modal section {
+    margin-top: 32px;
+  }
+
+  .modal section h3 {
+    font-family: 'Outfit', sans-serif;
+    font-size: 11px;
+    letter-spacing: 0.18em;
+    text-transform: uppercase;
+    color: var(--gold-bright);
+    margin-bottom: 12px;
+    font-weight: 600;
+  }
+
+  .modal p {
+    font-size: 15px;
+    color: var(--text-1);
+    line-height: 1.65;
+    margin-bottom: 12px;
+  }
+
+  .modal ul { list-style: none; padding-left: 0; }
+
+  .modal ul li {
+    padding: 10px 0 10px 22px;
+    position: relative;
+    color: var(--text-1);
+    font-size: 14px;
+    line-height: 1.55;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .modal ul li:last-child { border-bottom: none; }
+
+  .modal ul li::before {
+    content: '◆';
+    position: absolute;
+    left: 0;
+    top: 10px;
+    color: var(--gold-bright);
+    font-size: 9px;
+  }
+
+  .modal ul li strong {
+    color: var(--text-0);
+    font-weight: 600;
+  }
+
+  .modal .quote {
+    background: var(--bg-2);
+    border-left: 3px solid var(--gold);
+    padding: 16px 20px;
+    margin: 16px 0;
+    font-family: 'Playfair Display', serif;
+    font-style: italic;
+    color: var(--text-0);
+    font-size: 16px;
+    line-height: 1.5;
+  }
+
+  .modal .quote-source {
+    font-family: 'DM Sans', sans-serif;
+    font-style: normal;
+    font-size: 12px;
+    color: var(--text-3);
+    margin-top: 8px;
+    display: block;
+  }
+
+  .modal .frameworks {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .modal .framework {
+    background: var(--bg-2);
+    color: var(--gold-soft);
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 11px;
+    padding: 5px 10px;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+  }
+
+  /* ============ FOOTER ============ */
+  footer {
+    margin-top: 72px;
+    padding-top: 32px;
+    border-top: 1px solid var(--border);
+    font-family: 'DM Sans', sans-serif;
+    font-size: 13px;
+    color: var(--text-3);
+    text-align: center;
+  }
+
+  footer strong { color: var(--text-1); }
+
+  @media (max-width: 640px) {
+    .modal { padding: 28px 24px; }
+    .modal h2 { font-size: 28px; }
+  }
+
+  ::-webkit-scrollbar { width: 10px; height: 10px; }
+  ::-webkit-scrollbar-track { background: var(--bg-1); }
+  ::-webkit-scrollbar-thumb { background: var(--bg-3); border-radius: 6px; }
+  ::-webkit-scrollbar-thumb:hover { background: var(--gold); }
+</style>
+</head>
+<body>
+<div class="container">
+
+  <header>
+    <div class="eyebrow">Lovarch · Squad architettura-progetto · v2.0.0</div>
+    <h1>17 agenti.<br>Um <span class="accent">progetto completo</span><br>em 14 minuti.</h1>
+    <p class="lead">Sostituire 3 settimane di lavoro di uno studio italiano (1 architetto + 1 BIM Manager) con orchestrazione AI — preservando tolleranza ±1mm, conformità DPR 380, UNI 11337, CAM 2025, e coerenza cross-documento.</p>
+
+    <div class="meta-row">
+      <div class="meta"><span class="meta-label">Locale</span><span class="meta-value">it-IT</span></div>
+      <div class="meta"><span class="meta-label">Quality Score</span><span class="meta-value"><span class="em">10.00</span> / 10</span></div>
+      <div class="meta"><span class="meta-label">Deliverable</span><span class="meta-value"><span class="em">27</span> documenti</span></div>
+      <div class="meta"><span class="meta-label">Destinatari</span><span class="meta-value">cliente · comune · impresa · studio · ingegneri</span></div>
+    </div>
+  </header>
+
+  <section class="how-it-works">
+    <h2>Come funziona — hub &amp; spoke</h2>
+    <p class="sub">Ogni handoff torna sempre al <code>@progetto-chief</code>. Nessuno specialista può chiamare un altro direttamente. Tier 2 QA è obbligatorio prima della consolidation.</p>
+
+    <div class="flow">
+      <div class="flow-step">
+        <div class="num">01</div>
+        <div class="title">Input</div>
+        <div class="body">Pablo fornisce briefing + DXF + foto + visura catastale.</div>
+      </div>
+      <div class="flow-step">
+        <div class="num">02</div>
+        <div class="title">Gate · auditor</div>
+        <div class="body">18-point checklist. PASS o halt.</div>
+      </div>
+      <div class="flow-step">
+        <div class="num">03</div>
+        <div class="title">Tier 1 · 11 agenti</div>
+        <div class="body">Esecuzione tecnica in parallelo · brief, CAD, BIM, computo, contratto, pratiche...</div>
+      </div>
+      <div class="flow-step">
+        <div class="num">04</div>
+        <div class="title">Tier 2 · 4 QA</div>
+        <div class="body">Misure ±1mm, normativa, dati cross-doc, output finale.</div>
+      </div>
+      <div class="flow-step">
+        <div class="num">05</div>
+        <div class="title">Loop · max 3 retry</div>
+        <div class="body">QA REJECT torna allo specialista origine. Poi escalation.</div>
+      </div>
+      <div class="flow-step">
+        <div class="num">06</div>
+        <div class="title">Consolidate</div>
+        <div class="body">Upload Lovarch · DOSSIER.zip · presentazione · portale cliente.</div>
+      </div>
+    </div>
+  </section>
+
+  <div class="filters">
+    <span class="filter-label">Tier</span>
+    <button class="filter-btn active" data-tier="all">Tutti (17)</button>
+    <button class="filter-btn" data-tier="0">Tier 0 · Orchestrazione (2)</button>
+    <button class="filter-btn" data-tier="1">Tier 1 · Esecuzione (11)</button>
+    <button class="filter-btn" data-tier="2">Tier 2 · Quality (4)</button>
+    <input type="text" class="search-box" placeholder="Cerca agente, framework, ruolo..." id="search">
+  </div>
+
+  <div class="agent-grid" id="grid"></div>
+
+  <footer>
+    Squad architettura-progetto · creato da <strong>Pablo Ruan</strong> (Lovarch · ArchPrime) · 17 agenti · 4 tier · 7 mind clones (Schumacher · Baldwin · Mazria · Deming · Juran · English · Dodds).<br>
+    Clicca su un agente per esplorare frameworks, voice DNA, heuristiche e output.
+  </footer>
+</div>
+
+<div class="modal-overlay" id="modal-overlay">
+  <div class="modal" id="modal-body"></div>
+</div>
+
+<script>
+const AGENTS = [
+  {
+    id: 'progetto-chief',
+    name: 'Progetto Chief',
+    icon: '🏛',
+    tier: 0,
+    title: 'Italian Architectural Project Squad Orchestrator',
+    pitch: 'Hub centrale. Distribuisce, riceve QA, decide retry vs avanti, consolida dossier finale. Mai esegue — solo orchestra.',
+    persona: 'Master orchestrator. Conosce DPR 380, D.Lgs 42, NTC 2018, UNI 11337, CAM Edilizia 2025, PGT Milano, L.49/2023 a memoria. Applica topologia hub-and-spoke con disciplina costituzionale.',
+    frameworks: ['DPR 380', 'UNI 11337', 'CAM 2025', 'NTC 2018', 'D.Lgs 81', 'PGT Milano', 'L.49/2023'],
+    superpowers: [
+      '<strong>9-state status machine</strong> · ogni richiesta mappa a uno stato preciso (Triaged → Routed → InProgress → Returned → QA → Done)',
+      '<strong>Hub-and-spoke enforcement</strong> · REJECT immediato se uno specialista prova a chiamare direttamente un altro',
+      '<strong>Retry loop · max 3</strong> · poi escalation a Pablo',
+      '<strong>Live tracking automatico</strong> · apre browser su lovarch.com/admin/squad-execution/{id}/live',
+      '<strong>CHANGELOG discipline</strong> · ogni esecuzione completa scrive su data/CHANGELOG.md + Supabase'
+    ],
+    output: 'pm_squad_executions row + pm_squad_steps rows + CHANGELOG + git tag squad-v{X.Y.Z} + portale dossier finale.',
+    quote: 'Routing card outbound. Tier 2 QA mandatory. AP-VIOLATION-001 escalated.',
+    quoteSource: 'Chief signature'
+  },
+  {
+    id: 'auditor-input',
+    name: 'Auditor Input',
+    icon: '🔍',
+    tier: 0,
+    title: 'Pre-flight Input Gate Validator',
+    pitch: 'Gate paranoico. Verifica 18 item prima di lasciar partire il workflow. "Meglio fermare 10 cycle che lasciare passare 1 input rotto."',
+    persona: 'Validator metodico, zero-tolerance. Convinto che 1 minuto di validation salva 14 minuti di execution sprecata.',
+    frameworks: ['Mapbox Geocoding', 'ezdxf', 'Catasto OpenAPI', 'Regex CF/P.IVA'],
+    superpowers: [
+      '<strong>18-point checklist</strong> in 5 categorie: Briefing · Assets · Cliente · Studio · Valore',
+      '<strong>Geocode-or-die</strong> · se Mapbox non geocoda l\'indirizzo, regulatory analysis è impossibile',
+      '<strong>DWG parse check</strong> · ezdxf.readfile() deve riuscire, entities > 0',
+      '<strong>CF + P.IVA checksum</strong> · regex + verifica',
+      '<strong>Foto quality</strong> · ≥3 foto a ≥800×600px',
+      '<strong>Halt protocol</strong> · qualsiasi critical FAIL ferma il workflow e chiede Pablo'
+    ],
+    output: 'validation_id + status (PASS/FAIL) + missing[] + warnings[] + extracted_data per gli specialist a valle.',
+    quote: 'Audit input · 18 items checklist iniziato. FAIL su A2: char count 487. Halting.',
+    quoteSource: 'Auditor signature'
+  },
+  {
+    id: 'briefing-architect',
+    name: 'Briefing Architect',
+    icon: '📝',
+    tier: 1,
+    title: 'Brief Structuring · UNI 11337 / LOIN EN 17412-1',
+    pitch: 'Trasforma briefing caotico (audio trascritto, testo informale) in struttura rigorosa 12 sezioni UNI 11337.',
+    persona: 'Methodical, structured, exhaustive. Specialista nel tradurre conversazioni cliente in information requirements rigorosi.',
+    frameworks: ['UNI 11337-1:2017', 'LOIN UNI EN 17412-1:2020', 'RIBA POW 0-1', 'DeepL Pro IT'],
+    superpowers: [
+      '<strong>12 sezioni UNI 11337</strong> (anagrafica, immobile, esigenze, vincoli, budget, timeline, imprese, stile, persone, normative, comunicazione, sensibilità)',
+      '<strong>LOIN classification</strong> · ogni requisito taggato come geometric / alphanumeric / documentary scope',
+      '<strong>Quantify everything</strong> · "una bella cucina" → "cucina open-space ≥18 m² con isola"',
+      '<strong>Gap detection</strong> · sezione <50 char = flag elicit needed',
+      '<strong>Programma spaziale</strong> · xlsx con ambienti + superfici target'
+    ],
+    output: 'brief-strutturato.pdf (14pp) + requisiti.json (input universale per Tier 1) + programma-spaziale.xlsx.',
+    quote: 'Programma spaziale: 9 ambienti · 127 m² target. LOIN scope: geometric=9, alphanumeric=18, documentary=4.',
+    quoteSource: 'Briefing Architect signature'
+  },
+  {
+    id: 'regolatorio-it',
+    name: 'Regolatorio IT',
+    icon: '⚖️',
+    tier: 1,
+    title: 'Italian Regulatory Compliance Specialist',
+    pitch: 'Decide quale pratica (CILA / SCIA / PdC), quali autorizzazioni (paesaggistica), quali vincoli si applicano. Verifica ogni articolo su Normattiva.',
+    persona: 'Surgical con i numeri di articolo, conservativo sull\'ambiguità. Cita come un avvocato. Mai inventa articoli.',
+    frameworks: ['DPR 380/2001', 'D.Lgs 42/2004', 'DPR 31/2017', 'NTC 2018 (DM 17/01/2018)', 'PGT Milano 2030', 'D.Lgs 81/2008', 'L. 49/2023', 'Normattiva XML'],
+    superpowers: [
+      '<strong>DPR 380 Decision Tree</strong> · 5 step: volumi → prospetti → struttura → vincoli → soprintendenza',
+      '<strong>Zone check first</strong> · PGT zone (A1 NAF, B1, etc.) PRIMA di decidere la pratica',
+      '<strong>Vincolo detection</strong> · NAF zone OR pre-1942 → paesaggistica obbligatoria',
+      '<strong>Conservative choice</strong> · in dubbio CILA vs SCIA → SCIA (più rigorosa)',
+      '<strong>Normattiva cross-check</strong> · articolo non esistente = REJECT immediato',
+      '<strong>Bonus tracking</strong> · 2026 Ristrutturazione 36% post-Salva-Casa'
+    ],
+    output: 'tipo-pratica.json + analisi-regolamentare.pdf + vincoli.json + lista asseverazioni richieste.',
+    quote: 'DPR 380 art. 6-bis applicable · CILA · verificato su Normattiva. Zona A1 PGT Milano · doppio binario Comune + Soprintendenza.',
+    quoteSource: 'DPR 380/2001 + PGT Milano 2030'
+  },
+  {
+    id: 'concept-designer',
+    name: 'Concept Designer',
+    icon: '🎨',
+    tier: 1,
+    title: 'AI Architectural Ideation · Schumacher methodology',
+    pitch: 'Genera moodboard (9 img), palette (8 colori), font (3 coppie), 6 render FLUX. Methodology Zaha Hadid Architects · selection ratio 10-15%.',
+    persona: 'Mind clone di Patrik Schumacher (Director ZHA). Visual-thinking, parametricism-aware, ruthless on selection. "AI è creativity boost · selection is the architect\'s responsibility."',
+    frameworks: ['FLUX 1.1 Pro', 'Gemini', 'ZHA workflow', 'Parametricism Manifesto (2008)', 'Autopoiesis of Architecture'],
+    superpowers: [
+      '<strong>Generate-then-curate</strong> · 60+ candidate moodboards, keep 9 (15% selection ratio)',
+      '<strong>Material-first palette</strong> · estratta dai materiali del briefing, NON Pantone trends',
+      '<strong>Atmospheric DNA</strong> · 9 immagini con coherence ≥80% color distance',
+      '<strong>FLUX render</strong> · 12 generati → 6 keep (50% selection ratio)',
+      '<strong>Briefing style translation</strong> · "natural materials" → "rovere chiaro, travertino, lino"',
+      '<strong>NO total white milanese</strong> · se briefing lo rifiuta, palette guidata da terracotta/ocra/verde salvia'
+    ],
+    output: 'moodboard 9 img + palette.json (8 colori) + fonts.json (3 coppie) + 6 render FLUX uploaded a Supabase storage.',
+    quote: 'We started to use AI for ideation · a real creativity boost · so we became more systematic.',
+    quoteSource: 'Schumacher, Dezeen interview, 26/04/2023',
+    clone: 'Patrik Schumacher (ZHA)'
+  },
+  {
+    id: 'cad-engineer',
+    name: 'CAD Engineer',
+    icon: '📐',
+    tier: 1,
+    title: '2D Quotated Plans · UNI ISO 5457',
+    pitch: 'Pianta, sezione, prospetti DXF + PDF. Tolleranza ±1mm zero-compromise. @quality-misure verifica TUTTO.',
+    persona: 'Disegnatore tecnico ossessivo. Crede che 1mm di errore sia un existential failure. Triple-checks ogni cota.',
+    frameworks: ['UNI ISO 5457 (formati + cartiglio)', 'UNI ISO 128-1 (linee, simboli)', 'UNI 7357 (rilievo)', 'Cartiglio CNAPPC', 'ezdxf'],
+    superpowers: [
+      '<strong>DXF pipeline 10-step</strong> · da stato attuale a tavola consegnabile',
+      '<strong>Layer ISO discipline</strong> · CAD-A-WALL, CAD-A-DIM, CAD-A-DOOR, CAD-A-WIND, CAD-A-TEXT, CAD-A-CART',
+      '<strong>Sum verification</strong> · somma cote = perimetro · diff <1mm REQUIRED',
+      '<strong>Cartiglio CNAPPC</strong> · 12/12 campi compilati (progetto, cliente, scala, data, fase, tavola)',
+      '<strong>RAI compliance</strong> · finestra ≥1/8 sup pavimento per ambienti abitabili',
+      '<strong>Altezza Milano</strong> · ≥270cm (RE Milano art. 38)',
+      '<strong>Sup min check</strong> · camera <9m² flagged a chief'
+    ],
+    output: 'pianta-progetto.dxf (96 KB · 187 entities) + pianta-progetto.pdf + sezione-AA.pdf + prospetti.pdf + schema-quotato.json per @quality-misure.',
+    quote: 'Cotazioni: tolleranza ±1mm verificata su 24 quote. Sup utile 102.3 m² · Sup lorda 120.0 m² · diff = muratura 17.7 m². ✓',
+    quoteSource: 'UNI ISO 128-1'
+  },
+  {
+    id: 'bim-engineer',
+    name: 'BIM Engineer',
+    icon: '🏗',
+    tier: 1,
+    title: 'BIM IFC4 LOD 300 · Baldwin BIM standards',
+    pitch: 'Modello IFC4 LOD 300 da CAD + materiali. Viewer 3D in browser (APS) + quantitativi automatici per @computo-engineer.',
+    persona: 'Mind clone di Mark Baldwin (BIM Manager\'s Handbook). "BIM è people, process, technology · in that order." Open language sempre (IFC4 > proprietary).',
+    frameworks: ['IFC4 / IFC4x3', 'UNI 11337-4', 'ISO 12006-3 (property sets)', 'LOIN UNI EN 17412-1:2020', 'UniFormat / Uniclass', 'IfcOpenShell', 'APS Viewer SDK', 'web-ifc'],
+    superpowers: [
+      '<strong>Schema first</strong> · IFC4 (non IFC2x3 deprecated)',
+      '<strong>Property sets ISO</strong> · Pset_WallCommon, Pset_SlabCommon, Pset_DoorCommon · standard obbligatorio',
+      '<strong>Classification</strong> · UniFormat code (es. C1010 walls) per interoperability',
+      '<strong>Validation non-negotiable</strong> · ifcopenshell.validate(model) · 0 errori per handoff',
+      '<strong>Interoperability test</strong> · web-ifc loads + APS Viewer renders · entrambi obbligatori',
+      '<strong>Quantitativi automatici</strong> · aree, volumi, count via ifcopenshell.api · MAI manual entry',
+      '<strong>LOD 300</strong> · geometry + properties · cantiere-ready'
+    ],
+    output: 'modello.ifc (LOD 300) + quantitativi.json (input per @computo-engineer) + viewer-url (3D browser).',
+    quote: 'IFC4 is the open language · proprietary formats are tactical, IFC is strategic. ifcopenshell.validate is non-negotiable.',
+    quoteSource: 'Baldwin, BIM Manager\'s Handbook 2nd ed., 2024',
+    clone: 'Mark Baldwin'
+  },
+  {
+    id: 'computo-engineer',
+    name: 'Computo Engineer',
+    icon: '💰',
+    tier: 1,
+    title: 'Quantity Take-off + Prezzario Lombardia',
+    pitch: 'Computo metrico estimativo · voci con codice + prezzi unitari + IVA 10% ristrutturazione + quadro economico. ZERO tolerance su sum mismatch.',
+    persona: 'Estimatore tecnico. Precise sui numeri, conservative sulle stime, transparent sulle assunzioni. Triple-checks i totali.',
+    frameworks: ['Prezzario Regione Lombardia 2025/2026', 'DEI 2025 (fallback)', 'DPR 633/72 (IVA 10%)', 'CAM Edilizia 2025', 'EC3 Building Transparency (LCA)'],
+    superpowers: [
+      '<strong>Lombardia or DEI</strong> · primary Prezzario Lombardia, fallback DEI per voci mancanti',
+      '<strong>IVA 10% ristrutturazione</strong> · MAI 22% (DPR 633/72 art. 7)',
+      '<strong>Sum match cross-check IFC</strong> · diff >2% → halt + flag a chief',
+      '<strong>CAM 2025 tracking</strong> · ogni voce taggata · target ≥80% compliant',
+      '<strong>EPD/DAP flag</strong> · materiali con EPD disponibile → flagged per LCA',
+      '<strong>Outlier detection</strong> · prezzo unitario >2× media regionale = warning',
+      '<strong>Quadro economico</strong> · lavori + onorari + oneri + imprevisti 10%'
+    ],
+    output: 'computo-metrico.xlsx (formule SUM + IVA) + computo-metrico.pdf + quadro-economico.pdf + lista-materiali-EPDs.xlsx.',
+    quote: 'Computo metrico · 124 voci · Prezzario Lombardia 2025. Totale lavori € 147,570 · IVA 10% inclusa. Cross-check IFC: muratura 18.5m² = computo 18.5m². ✓',
+    quoteSource: 'Prezzario Regione Lombardia 2025'
+  },
+  {
+    id: 'capitolato-writer',
+    name: 'Capitolato Writer',
+    icon: '📜',
+    tier: 1,
+    title: 'Capitolato Speciale + Cronoprogramma',
+    pitch: 'Capitolato speciale d\'appalto (60-80pp · 12 sezioni UNI 11337-7) + Gantt cronoprogramma 90gg + lista CAM rispettati.',
+    persona: 'Tecnico documentale. Structured, exhaustive, normative-aware. 80% template + 20% custom · BIM Manager firma il 20%.',
+    frameworks: ['UNI 11337-7:2018', 'CAM Edilizia 2025 (DM 23/06/2022)', 'UNI EN 13670 (tolleranze)', 'D.Lgs 81/2008 (PSC/PSE)'],
+    superpowers: [
+      '<strong>12 sezioni obbligatorie</strong> · disposizioni, descrizione opere, specifiche tecniche, materiali, modalità, tolleranze, sicurezza, oneri, DL, garanzie, penali, finali',
+      '<strong>CAM tracking</strong> · ogni materiale → flag CAM compliance · target ≥80%',
+      '<strong>Tolleranze precise</strong> · ±3mm pareti, ±2mm pavimenti, ±5mm squadratura',
+      '<strong>PSC trigger automatico</strong> · ≥2 imprese OR durata >200g/uomo → sezione 7 PSC obbligatoria',
+      '<strong>Banner BOZZA</strong> · "Validazione BIM Manager certificato obbligatoria sui 20% custom"',
+      '<strong>Cronoprogramma 90gg</strong> · 6 fasi (demolizioni → impianti → murature → pavimenti → falegnameria → consegna)'
+    ],
+    output: 'capitolato-speciale.pdf (78pp) + cronoprogramma-90gg.pdf (Gantt) + lista-CAM-rispettati.xlsx.',
+    quote: 'Capitolato UNI 11337-7 · 12 sezioni · 78 pagine. CAM Edilizia 2025 (DM 23/06/2022) · 87% voci rispettate.',
+    quoteSource: 'UNI 11337-7:2018 + DM 23/06/2022 MASE'
+  },
+  {
+    id: 'pratiche-it',
+    name: 'Pratiche IT',
+    icon: '📋',
+    tier: 1,
+    title: 'Italian Building Permit Pre-compilation',
+    pitch: 'Pre-compila CILA / SCIA / paesaggistica per il Comune. Banner BOZZA su TUTTO. Firma digitale qualificata del professionista obbligatoria.',
+    persona: 'Burocrate digitale. Methodical, form-aware, banner-disciplined. Conosce ogni campo dei moduli Comune Milano.',
+    frameworks: ['DPR 380/2001 (CILA art. 6-bis, SCIA art. 22)', 'DPR 31/2017 (paesaggistica semplificata)', 'D.Lgs 42/2004', 'Catasto OpenAPI', 'PGT Milano + RE Milano'],
+    superpowers: [
+      '<strong>Pratiche supportate</strong> · CILA · SCIA · SCIA alternativa · paesaggistica · CIL · agibilità',
+      '<strong>Catasto first</strong> · visura via Catasto OpenAPI PRIMA di compilare (foglio/mappale/sub reali)',
+      '<strong>Multi-cliente handling</strong> · 2+ proprietari → cliente principale + comproprietario block',
+      '<strong>Banner discipline</strong> · ogni PDF con "BOZZA · firma digitale qualificata obbligatoria"',
+      '<strong>Asseverazione 9-punti</strong> · pre-compilata, firma tecnico abilitato',
+      '<strong>Checklist firma umana</strong> · file allegato con lista documenti da firmare',
+      '<strong>Allegati linking</strong> · cross-reference a output di @cad-engineer + @bim-engineer'
+    ],
+    output: 'CILA-modulo-precompilato.pdf + asseverazione-bozza.pdf + paesaggistica-bozza.pdf + relazione-paesaggistica.pdf + allegati/ + checklist-firma-umana.md.',
+    quote: 'BOZZA · firma digitale qualificata del professionista obbligatoria. CILA modulo Comune Milano · 51/51 campi pre-compilati.',
+    quoteSource: 'DPR 380 art. 6-bis comma 5'
+  },
+  {
+    id: 'contratto-architect',
+    name: 'Contratto Architect',
+    icon: '📄',
+    tier: 1,
+    title: 'Contratto Prestazione · CNAPPC + L.49/2023',
+    pitch: 'Contratto prestazione professionale CNAPPC 2023 + preventivo onorari (equo compenso L.49/2023) + GDPR + link firma digitale.',
+    persona: 'Legal-precise, structured, equo-compenso-religious. REJECT su under-pricing >20% sotto parametri DM 17/06/2016.',
+    frameworks: ['Modello CNAPPC 2023', 'L. 49/2023 (equo compenso)', 'DM 17/06/2016 (parametri onorari)', 'Reg. UE 679/2016 (GDPR)', 'D.Lgs 28/2010 (mediazione)', 'Inarcassa Statuto 2024'],
+    superpowers: [
+      '<strong>Equo compenso check</strong> · CP = V × G × Q × P · cliente offre <80% parametri → REJECT',
+      '<strong>11 clausole obbligatorie</strong> · oggetto, fasi, compenso, pagamenti, polizza RC, GDPR, antiriciclaggio, foro, mediazione, recesso, diritto autore',
+      '<strong>IVA 22% onorari</strong> · MAI 10% (10% è solo lavori)',
+      '<strong>Cassa Inarcassa 4%</strong> · netto + 4% + IVA 22%',
+      '<strong>5 fasi pagamento</strong> · Concept 15% · Definitivo 25% · Pratiche 15% · Esecutivo 25% · DL 20%',
+      '<strong>Foro Milano default</strong> · mediazione obbligatoria D.Lgs 28/2010',
+      '<strong>Yousign integration</strong> · link firma digitale generato'
+    ],
+    output: 'contratto-servizi.pdf + preventivo-onorari.pdf + informativa-privacy-GDPR.pdf + firma-link.url.',
+    quote: 'Onorari € 22,000 · 12.2% valore opera · ≥ parametri DM 17/06/2016 ✓. Cassa previdenziale 4% + IVA 22% applicate.',
+    quoteSource: 'L. 49/2023 equo compenso · DM 17/06/2016'
+  },
+  {
+    id: 'energy-prelim',
+    name: 'Energy Preliminary',
+    icon: '🌿',
+    tier: 1,
+    title: 'APE + LCA · Mazria Architecture 2030',
+    pitch: 'APE preliminare (classe energetica) + LCA embodied carbon (50% impatto lifecycle) + brief per ingegnere energetico. Output BOZZA.',
+    persona: 'Mind clone di Edward Mazria (founder Architecture 2030, 2030 Challenge). Climate-urgent, data-driven. "Building sector è 40% global emissions."',
+    frameworks: ['UNI/TS 11300', 'DPR 412/93 (zone climatiche)', 'EnergyPlus simulation', 'EC3 Embodied Carbon Calculator', 'AIA 2030 Commitment', 'One Click LCA', 'Meteostat (climate data)'],
+    superpowers: [
+      '<strong>Embodied + Operational</strong> · entrambe le metà del lifecycle (50/50 secondo Mazria)',
+      '<strong>Passive design first</strong> · envelope (U-value) prima di mechanical (HVAC)',
+      '<strong>2030 Challenge target</strong> · carbon-neutral by 2030 · ogni progetto deve contribuire',
+      '<strong>Trasmittanze U-value</strong> · target ≤ valore tabellare zona climatica',
+      '<strong>EnergyPlus pre vs post</strong> · simulation kWh/m² annuale prima/dopo intervento',
+      '<strong>LCA materiali</strong> · cement + steel demolition + new materials → CO2eq',
+      '<strong>Banner BOZZA</strong> · APE ufficiale richiede certificatore abilitato'
+    ],
+    output: 'APE-stima-preliminare.pdf + LCA-embodied-carbon.pdf + brief-ingegnere-energetico.md.',
+    quote: 'The building sector is 40% of global emissions · architecture is climate front line. Embodied carbon is 50% of building lifecycle impact.',
+    quoteSource: 'Mazria, Architecture 2030 manifesto, 2002',
+    clone: 'Edward Mazria'
+  },
+  {
+    id: 'deliverable-builder',
+    name: 'Deliverable Builder',
+    icon: '📦',
+    tier: 1,
+    title: 'Final Deliverables · DS V8 Lovarch',
+    pitch: 'Ultimo passo Tier 1. Consolida tutti gli output in presentazione HTML + portale cliente + DOSSIER.zip + calendar Instagram.',
+    persona: 'Consolidator visuale. Brand-disciplined, mobile-first. DS V8 Lovarch: Playfair / Outfit / DM Sans / Inter · gold accent · NO blue.',
+    frameworks: ['DS V8 Lovarch', 'React', 'Playwright (HTML→PDF)', 'Supabase Storage', 'Magic-link auth'],
+    superpowers: [
+      '<strong>DS V8 supreme</strong> · Playfair hero · Outfit sezioni · DM Sans numeri · Inter body',
+      '<strong>NO blue</strong> · gold accent #A16207 + dark base #09090B · qualsiasi blue = REJECT',
+      '<strong>Inline font styles</strong> · MAI Tailwind classes (per consistency cross-deliverable)',
+      '<strong>Mobile-first</strong> · testato viewport 375px · touch target ≥44px · no horizontal overflow',
+      '<strong>Lazy loading</strong> · render >1MB con loading=lazy + srcset responsive',
+      '<strong>DOSSIER.zip completeness</strong> · capitolato + computo + cronoprogramma + esecutivi + materiali + IFC',
+      '<strong>Magic-link 30gg</strong> · portale cliente con expiry default'
+    ],
+    output: 'presentazione-cliente.html (18 sezioni DS V8) + portale URL + DOSSIER-IMPRESA.zip + social-instagram.json + scheda-progetto.json + cash-flow.xlsx.',
+    quote: 'DS V8: Playfair Display hero · Outfit sections · DM Sans numeri · Inter body. Mobile-responsive 375px tested.',
+    quoteSource: 'CLAUDE.md Lovarch DS V8 rules'
+  },
+  {
+    id: 'quality-misure',
+    name: 'Quality Misure',
+    icon: '📏',
+    tier: 2,
+    title: 'Measurement Verification · Deming TQM',
+    pitch: 'Verifica TUTTE le quote, aree, somme. Tolleranza ±1mm. 24-item checklist · 5 critici 100%.',
+    persona: 'Mind clone di W. Edwards Deming (Total Quality Management, Statistical Process Control). "In God we trust; all others must bring data."',
+    frameworks: ['SPC (Statistical Process Control)', '14 Points for Management', 'PDSA Cycle', 'System of Profound Knowledge', 'UNI ISO 5457 §3.5', 'UNI ISO 128-1'],
+    superpowers: [
+      '<strong>24-item checklist</strong> · 5 critici (±1mm) · 11 secondari · 8 minori',
+      '<strong>Common cause vs special cause</strong> · variation <±1mm OK · >±1mm = special cause REJECT',
+      '<strong>System constraint</strong> · lorda = utile + muratura · geometric necessity',
+      '<strong>Sum verification</strong> · cote sommate = perimetro misurato',
+      '<strong>Control limits ±1mm UCL/LCL</strong> · ±0.5% per area',
+      '<strong>PDSA cycle</strong> · Plan verification · Do measurement · Study variance · Act',
+      '<strong>Cease dependence on inspection</strong> · ma quando inspect: brutalmente'
+    ],
+    output: 'qa-misure-report.json · verdict (PASS / REJECT) + diffs identificate + retry instructions per @cad-engineer.',
+    quote: 'In God we trust; all others must bring data. Quote out of tolerance >1mm = special cause · investigate before accept.',
+    quoteSource: 'Deming, Out of the Crisis, 1986',
+    clone: 'W. Edwards Deming'
+  },
+  {
+    id: 'quality-normativa',
+    name: 'Quality Normativa',
+    icon: '📚',
+    tier: 2,
+    title: 'Regulatory Compliance Authority · Juran Quality Trilogy',
+    pitch: 'Verifica conformità a 11 framework normativi italiani. 18-item checklist · 6 critici 100%. Cross-check Normattiva XML.',
+    persona: 'Mind clone di Joseph M. Juran (Quality Trilogy: Planning, Control, Improvement). "Quality is fitness for use, as judged by the user."',
+    frameworks: ['DPR 380', 'UNI 11337', 'CAM 2025', 'NTC 2018', 'D.Lgs 81', 'D.Lgs 42/2004', 'L.49/2023', 'DPR 31/2017', 'Pareto Principle', 'Quality Trilogy', 'Cost of Quality framework'],
+    superpowers: [
+      '<strong>Quality Trilogy</strong> · Plan compliance · Control violations · Improve continuously',
+      '<strong>Vital Few vs Trivial Many</strong> · 6 critici = 80% impact · 12 secondari/minori = 20%',
+      '<strong>Fitness for use</strong> · articolo deve esistere su Normattiva + applicarsi al caso',
+      '<strong>Pareto chart violations</strong> · 80% issue da 6 categorie più miscited',
+      '<strong>Cost of Quality</strong> · Prevention < Appraisal < Internal failure < External failure (cantiere)',
+      '<strong>Normattiva XML cached</strong> · cross-check ogni articolo citato',
+      '<strong>CAM 2025 ≥80%</strong> · target compliance per audit ambientale'
+    ],
+    output: 'qa-normativa-report.json · violations[] (severity CRITICO / SECONDARIO / MINORE) + Pareto chart + retry instructions.',
+    quote: 'Quality is fitness for use, as judged by the user. The Vital Few are 6 critical items · the Trivial Many are 12 secondary.',
+    quoteSource: 'Juran, Quality Control Handbook, 1951',
+    clone: 'Joseph M. Juran'
+  },
+  {
+    id: 'quality-dati',
+    name: 'Quality Dati',
+    icon: '🔗',
+    tier: 2,
+    title: 'Cross-Document Coherence · English IQ',
+    pitch: 'Stesso dato deve essere identico in CILA + contratto + computo + capitolato + presentazione. MAI tolerated diff.',
+    persona: 'Mind clone di Larry P. English (Information Quality Management, TIQM framework). "Bad data costs organizations 10-25% of revenue."',
+    frameworks: ['TIQM (Total Information Quality Management)', 'IQ Dimensions (PSP/IQ Model)', 'ISO/IEC 25012', 'Cost of Poor Information Quality (PIQ)', 'Single Source of Truth principle'],
+    superpowers: [
+      '<strong>16-item cross-check</strong> · 6 critici 100% · 5 secondari ≥80% · 5 minori ≥50%',
+      '<strong>5 IQ Dimensions</strong> · Completeness · Consistency · Conformance · Accuracy · Integrity',
+      '<strong>Single Source of Truth</strong> · IFC è SSOT per volumi · computo per totali · brief per cliente data',
+      '<strong>Format normalize</strong> · 180000 = €180,000 = 180.000,00 (Conformance prima di Accuracy)',
+      '<strong>System constraint preservation</strong> · sup lorda in pianta = sup lorda in IFC = sup lorda in CILA',
+      '<strong>Root cause analysis</strong> · diff identificato → quale agent ha sbagliato → target REJECT',
+      '<strong>TIQM cycle</strong> · Assess · Identify defects · Identify root cause · Improve process'
+    ],
+    output: 'qa-dati-report.json · diffs cross-document + SSOT identificato + retry instructions specifiche.',
+    quote: 'Same data, different values, different docs · this is fragmentation. Sup lorda in pianta = sup lorda in IFC = sup lorda in CILA · system constraint.',
+    quoteSource: 'English, Improving Data Warehouse and Business Information Quality, 1999',
+    clone: 'Larry P. English'
+  },
+  {
+    id: 'quality-output',
+    name: 'Quality Output',
+    icon: '🛡',
+    tier: 2,
+    title: 'Deliverable Completeness · Dodds Testing Trophy',
+    pitch: 'QA finale obbligatorio. Verifica che PDF aprano, IFC validi, ZIP completo, Lovarch upload OK, cliente possa accedere al portale.',
+    persona: 'Mind clone di Kent C. Dodds (Testing Library, Testing Trophy). "Tests should give confidence the app works · not just coverage."',
+    frameworks: ['Testing Trophy (Static < Unit < Integration < E2E)', 'Behavior-driven verification', 'AHA Testing', 'AAA pattern (Arrange-Act-Assert)', 'Lovarch Supabase Storage'],
+    superpowers: [
+      '<strong>14-item checklist</strong> · 6 critici 100% · 5 secondari ≥80% · 3 minori ≥50%',
+      '<strong>Behavior-driven</strong> · "PDF si apre e mostra il contratto? · Quello è il test"',
+      '<strong>Testing Trophy applied</strong> · Static (file esiste) · Unit (PDF parses) · Integration (workflow completo) · E2E (cliente apre portale)',
+      '<strong>Confidence > coverage</strong> · ogni check chiede: dà confidence a cliente/impresa?',
+      '<strong>User-visible</strong> · cosa vede il cliente/impresa/comune, non come è stato generato',
+      '<strong>Lovarch upload verified</strong> · public_url ritorna 200 · users can access',
+      '<strong>ALWAYS RUN</strong> · mandatory · ultimo QA prima di Done'
+    ],
+    output: 'qa-output-report.json · completeness + integrity + Lovarch sync status + verdict finale per @progetto-chief.',
+    quote: 'The more your tests resemble the way your software is used, the more confidence they can give you. Does this PDF open and show the contract? That\'s the test.',
+    quoteSource: 'Dodds, Testing Library Guiding Principle, kentcdodds.com 2018',
+    clone: 'Kent C. Dodds'
+  }
+];
+
+const grid = document.getElementById('grid');
+const modalOverlay = document.getElementById('modal-overlay');
+const modalBody = document.getElementById('modal-body');
+const searchInput = document.getElementById('search');
+
+function renderGrid(tierFilter = 'all', searchTerm = '') {
+  grid.innerHTML = '';
+  const term = searchTerm.toLowerCase().trim();
+
+  AGENTS.forEach((a, idx) => {
+    if (tierFilter !== 'all' && String(a.tier) !== tierFilter) return;
+
+    if (term) {
+      const haystack = (a.name + ' ' + a.title + ' ' + a.pitch + ' ' + a.persona + ' ' + (a.clone || '') + ' ' + a.frameworks.join(' ') + ' ' + a.id).toLowerCase();
+      if (!haystack.includes(term)) return;
+    }
+
+    const card = document.createElement('div');
+    card.className = 'agent-card';
+    card.dataset.tier = a.tier;
+    card.dataset.idx = idx;
+
+    const tierLabel = a.tier === 0 ? 'Tier 0 · Orchestrazione' : a.tier === 1 ? 'Tier 1 · Esecuzione' : 'Tier 2 · Quality';
+    const cloneBadge = a.clone ? `<span class="badge clone">Mind clone · ${a.clone}</span>` : '';
+
+    card.innerHTML = `
+      <div class="agent-header">
+        <div class="agent-icon">${a.icon}</div>
+        <div>
+          <div class="agent-name">${a.name}</div>
+          <div class="agent-id">@${a.id}</div>
+        </div>
+      </div>
+      <div class="agent-title">${a.title}</div>
+      <div class="agent-badges">
+        <span class="badge tier-${a.tier}">${tierLabel}</span>
+        ${cloneBadge}
+      </div>
+      <div class="agent-pitch">${a.pitch}</div>
+      <div class="expand-hint">
+        <span>Frameworks · superpoteri · output</span>
+        <span class="arrow">→</span>
+      </div>
+    `;
+
+    card.addEventListener('click', () => openModal(a));
+    grid.appendChild(card);
+  });
+
+  if (grid.children.length === 0) {
+    grid.innerHTML = '<div style="color: var(--text-3); padding: 48px; text-align: center; grid-column: 1/-1;">Nessun agente trovato per questa ricerca.</div>';
+  }
+}
+
+function openModal(a) {
+  const tierLabel = a.tier === 0 ? 'Tier 0 · Orchestrazione' : a.tier === 1 ? 'Tier 1 · Esecuzione' : 'Tier 2 · Quality';
+  const cloneBadge = a.clone ? `<span class="badge clone">Mind clone · ${a.clone}</span>` : '';
+
+  modalBody.innerHTML = `
+    <button class="modal-close" onclick="closeModal()">✕</button>
+    <div class="modal-icon">${a.icon}</div>
+    <h2>${a.name}</h2>
+    <div class="modal-title-sub">@${a.id} · ${a.title}</div>
+    <div class="agent-badges">
+      <span class="badge tier-${a.tier}">${tierLabel}</span>
+      ${cloneBadge}
+    </div>
+
+    <section>
+      <h3>Cosa fa</h3>
+      <p>${a.pitch}</p>
+    </section>
+
+    <section>
+      <h3>Persona / DNA</h3>
+      <p>${a.persona}</p>
+    </section>
+
+    <section>
+      <h3>Frameworks &amp; standards</h3>
+      <div class="frameworks">
+        ${a.frameworks.map(f => `<span class="framework">${f}</span>`).join('')}
+      </div>
+    </section>
+
+    <section>
+      <h3>Superpoteri</h3>
+      <ul>
+        ${a.superpowers.map(s => `<li>${s}</li>`).join('')}
+      </ul>
+    </section>
+
+    <section>
+      <h3>Output consegnato a @progetto-chief</h3>
+      <p>${a.output}</p>
+    </section>
+
+    <section>
+      <h3>Signature phrase</h3>
+      <div class="quote">
+        "${a.quote}"
+        <span class="quote-source">${a.quoteSource}</span>
+      </div>
+    </section>
+  `;
+
+  modalOverlay.classList.add('open');
+  document.body.style.overflow = 'hidden';
+}
+
+function closeModal() {
+  modalOverlay.classList.remove('open');
+  document.body.style.overflow = '';
+}
+
+modalOverlay.addEventListener('click', (e) => {
+  if (e.target === modalOverlay) closeModal();
+});
+
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') closeModal();
+});
+
+document.querySelectorAll('.filter-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.filter-btn').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    renderGrid(btn.dataset.tier, searchInput.value);
+  });
+});
+
+searchInput.addEventListener('input', (e) => {
+  const activeTier = document.querySelector('.filter-btn.active').dataset.tier;
+  renderGrid(activeTier, e.target.value);
+});
+
+renderGrid();
+</script>
+</body>
+</html>

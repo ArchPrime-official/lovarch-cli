@@ -783,8 +783,11 @@ def generate_moodboard(client, handoff, exec_id, user_id, project_id):
         for at, au, _ in asset_results
     ]
     if asset_rows:
-        client._rest("POST", "/rest/v1/moodboard_generated_assets", body=asset_rows)
-    handoff.success(f"{len(asset_rows)} moodboard_generated_assets rows inseriti")
+        try:
+            client._rest("POST", "/rest/v1/moodboard_generated_assets", body=asset_rows)
+            handoff.success(f"{len(asset_rows)} moodboard_generated_assets rows inseriti")
+        except Exception as _rls_e:
+            handoff.info(f"⚠ moodboard DB insert skipped (RLS): {_rls_e} · images are in storage")
 
     # COMPLETE step · PATCH status=done + output_files · live page transitions pulse → done
     output_files = [
@@ -953,6 +956,9 @@ def generate_all_documents(client, handoff, exec_id, user_id, project_id, projec
     arch_pec = creds.get("pec", "[PEC]")
     arch_albo = creds.get("albo", "Arch. Sez. A")
 
+    # Brand profile for branded PDFs (logo + palette from platform)
+    brand = profile.get("brand", {}) if profile else {}
+
     # Multi-line architect block for formal documents (CILA, contratto)
     arch_block = (
         f"**{arch_name}** · architetto · {arch_albo}\n"
@@ -1018,7 +1024,8 @@ def generate_all_documents(client, handoff, exec_id, user_id, project_id, projec
         ("schema-VMC.pdf", "Schema VMC con Recupero di Calore", "## SISTEMA\n\n**Macchina:** centralizzata · classe energetica B+ · efficienza 87%\nPosizione: ripostiglio lavanderia (accesso filtri facile)\n\n**Mandate (aria pulita):**\n- Living/cucina open-space: 4 bocchette diffusori\n- Camera padronale: 2 bocchette\n- Camera Sofia: 2 bocchette\n- Studio Marco: 1 bocchetta\n\n**Riprese (aria viziata):**\n- Bagno padronale: 1 ripresa lineare\n- Bagno secondo: 1 ripresa lineare\n- Cucina: 1 ripresa cappa con bypass\n- Lavanderia: 1 ripresa\n\n**Canalizzazioni:**\n- Tubazioni semi-rigide DN75 nascoste in controsoffitto\n- Plenum di distribuzione · silenziatori\n\n**Qualità aria:** filtrazione F7 polveri sottili · aria sempre filtrata (beneficio per allergie stagionali)."),
     ]
     for fname, title, body in schemi:
-        b = gen_pdf(title, body, arch_footer)
+        b = gen_pdf(title, body, arch_footer, brand=brand)
+
         sp = f"{user_id}/squad-arch/{project_id}/{fname}"
         url = upload(client, "user-assets", sp, b, "application/pdf")
         bim_files.append(file_meta(fname, "03-progetto-definitivo/", url, len(b), "application/pdf"))
@@ -1085,7 +1092,8 @@ Recupero e ristrutturazione · {indirizzo}.
 - Difformità: ripristino a carico impresa
 """
     b = gen_pdf(f"Capitolato Speciale d'Appalto · {project_name}", cap_body,
-                  f"{arch_footer} · per firma del professionista")
+                  f"{arch_footer} · per firma del professionista", brand=brand)
+
     sp = f"{user_id}/squad-arch/{project_id}/capitolato-speciale.pdf"
     url = upload(client, "user-assets", sp, b, "application/pdf")
     cap_files.append(file_meta("capitolato-speciale.pdf", "05-impresa/", url, len(b), "application/pdf"))
@@ -1103,7 +1111,7 @@ Recupero e ristrutturazione · {indirizzo}.
         ["Pulizie · collaudo · consegna", "", fine_c, "~11 gg", "Coordinamento DL"],
     ]
     b = gen_xlsx(["Fase", "Inizio", "Fine", "Durata", "Responsabile"],
-                   crono_rows, f"Cronoprogramma {durata_gg}gg")
+                   crono_rows, f"Cronoprogramma {durata_gg}gg", brand=brand)
     sp = f"{user_id}/squad-arch/{project_id}/cronoprogramma-90gg.xlsx"
     url = upload(client, "user-assets", sp, b,
                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
@@ -1147,7 +1155,7 @@ Recupero e ristrutturazione · {indirizzo}.
         ["D.2.1", "Imprevisti 10%", "a corpo", 1, 16384.05, 16384.05],
     ]
     b = gen_xlsx(["Voce", "Descrizione", "U.M.", "Quantità", "Prezzo unit. €", "Totale €"],
-                   voci, "Computo Metrico")
+                   voci, "Computo Metrico", brand=brand)
     sp = f"{user_id}/squad-arch/{project_id}/computo-metrico.xlsx"
     url = upload(client, "user-assets", sp, b, mime_for("computo-metrico.xlsx"))
     comp_files.append(file_meta("computo-metrico.xlsx", "05-impresa/", url, len(b), mime_for("computo-metrico.xlsx")))
@@ -1166,7 +1174,7 @@ Recupero e ristrutturazione · {indirizzo}.
         ["Caldaia condensazione 24kW", "1 cad", "esistente 2018", "Vaillant ecoTec", "ErP A"],
     ]
     b = gen_xlsx(["Voce", "Quantità", "Marca", "Prodotto", "Certificazione"],
-                   materiali, "Materiali · EPDs")
+                   materiali, "Materiali · EPDs", brand=brand)
     sp = f"{user_id}/squad-arch/{project_id}/lista-materiali-EPDs.xlsx"
     url = upload(client, "user-assets", sp, b, mime_for("lista-materiali-EPDs.xlsx"))
     comp_files.append(file_meta("lista-materiali-EPDs.xlsx", "05-impresa/", url, len(b), mime_for("lista-materiali-EPDs.xlsx")))
@@ -1201,7 +1209,8 @@ Recupero e ristrutturazione · {indirizzo}.
 
 **INVESTIMENTO STIMATO POST-BONUS:** € {_netto_post:,}
 """.replace(",", ".")
-    b = gen_pdf(f"Quadro Economico · {project_name}", qe, arch_footer)
+    b = gen_pdf(f"Quadro Economico · {project_name}", qe, arch_footer, brand=brand)
+
     sp = f"{user_id}/squad-arch/{project_id}/quadro-economico.pdf"
     url = upload(client, "user-assets", sp, b, "application/pdf")
     comp_files.append(file_meta("quadro-economico.pdf", "05-impresa/", url, len(b), "application/pdf"))
@@ -1236,7 +1245,8 @@ Recupero e ristrutturazione · {indirizzo}.
          f"## Art. 99 D.Lgs 81/2008\n\n## DATI COMMITTENTE\n{client_p1} · {client_p2}\n{indirizzo}\n\n## NATURA OPERA\nRistrutturazione · {superficie} m²\nValore lavori: € {budget_lavori:,}\n\n## DURATA\n{durata_gg} gg lavorativi · {inizio_c} → {fine_c}\nN. uomini-giorno previsti: ~{durata_gg * 4}\n\n## IMPRESA AFFIDATARIA\n[Da definire dopo gara]\n{len(imprese)} imprese pre-selezionate dal cliente.\n\n## CSP / CSE\nCoordinatore per la Progettazione: Arch. {arch_name} ({arch_ordine} · matr. {arch_matricola})\nCoordinatore per l'Esecuzione: stesso\nPEC tecnico: {arch_pec}\n\n## RESPONSABILE LAVORI\n{client_p1} (committente)\n\n## INDIRIZZO CANTIERE\n{indirizzo}\n\n{today}".replace(",", ".")),
     ]
     for fname, title, body in pratiche:
-        b = gen_pdf(title, body, arch_footer)
+        b = gen_pdf(title, body, arch_footer, brand=brand)
+
         sp = f"{user_id}/squad-arch/{project_id}/{fname}"
         url = upload(client, "user-assets", sp, b, "application/pdf")
         prat_files.append(file_meta(fname, "04-pratiche-comune/", url, len(b), "application/pdf"))
@@ -1264,50 +1274,148 @@ Recupero e ristrutturazione · {indirizzo}.
     _cf2_line = f" (CF: {client_cf2})" if client_cf2 else ""
     _p1_first = client_p1.split()[0]
     _p2_first = client_p2.split()[0]
-    contr = f"""## TRA
+    _eur = lambda v: "€ " + f"{int(v):,}".replace(",", ".")
+    _vincoli_str = " · ".join(vincoli) if isinstance(vincoli, list) and vincoli else "zona vincolata"
+    contr = f"""{today}  ·  Riferimento: **{client_names}** / {indirizzo}
+
+Come da accordi, Vi presentiamo la nostra migliore offerta per i servizi di progettazione architettonica e direzione lavori relativi all'immobile situato in **{indirizzo}**, superficie ca. {superficie} mq.
+
+## SERVIZI PROPOSTI
+
+- Progettazione Architettonica: rilievo, progetto definitivo ed esecutivo, capitolato, computo metrico, schemi impianti
+- Pratiche Edilizie: CILA/SCIA, autorizzazioni paesaggistiche, gara impresa
+- Direzione Lavori e Consegna: direzione artistica, coordinamento sicurezza CSP/CSE, collaudo
+
+## SERVIZI OPZIONALI
+
+- Render fotorealistici aggiuntivi
+- Sopralluoghi e consulenze extra
+- Gestione acquisti forniture
+- Coordinamento fornitori del committente
+
+## METODOLOGIA E SPECIFICHE DELLA PROGETTAZIONE
+
+Step 1 · Progettazione Definitiva ed Esecutiva (40%)
+Step 2 · Pratiche Edilizie e Gara Impresa (20%)
+Step 3 · Direzione Lavori e Consegna (40%)
+
+## ONORARIO E CONDIZIONI DI PAGAMENTO
+
+L'onorario viene calcolato sulla base della metratura degli ambienti ({superficie} mq), tenendo conto della complessita e del grado di approfondimento dell'intervento e dei vincoli presenti ({_vincoli_str}).
+
+Per l'esecuzione dei servizi sopra menzionati per {superficie} mq:
+
+Step 1 · Progettazione (40%): {_eur(int(onorari * 0.40))}
+Step 2 · Pratiche e Gara (20%): {_eur(int(onorari * 0.20))}
+Step 3 · Direzione Lavori (40%): {_eur(onorari - int(onorari * 0.40) - int(onorari * 0.20))}
+
+**ONORARIO FINALE: {_eur(onorari)}** + IVA 22% + rivalsa INPS 4%
+
+di cui: SAL 1 (15% alla firma) {_eur(_sal1)} / SAL 2 (25% deposito pratiche) {_eur(_sal2)} / SAL 3 (25% al 50% lavori) {_eur(_sal3)} / SAL 4 (35% alla consegna) {_eur(_sal4)}
+
+Il preventivo include 4 sopralluoghi. Ulteriori sopralluoghi concordati con minimo 48 ore di anticipo.
+
+## STEP 1: Progettazione Definitiva ed Esecutiva — Tecnico + Creativo (Presentazione PDF + Disegni)
+
+Incontro conoscitivo e sopralluogo tecnico + rilievo architettonico (stato di fatto).
+
+Creazione di un moodboard personalizzato e concept stilistico, unendo il gusto del committente al nostro stile. Ricerca materiali e proposta di un material board con palette colori in PDF.
+
+Sviluppo dell'organizzazione degli spazi con planimetrie colorate (Layout) con 2-3 opzioni. Consegna del progetto definitivo.
+
+Progetto definitivo: planimetrie arredate e quotate, sezioni e prospetti con indicazione di materiali, colori e finiture.
+
+Progetto esecutivo completo: capitolato speciale d'appalto (UNI 11337), computo metrico estimativo (Prezzario DEI 2024), schemi impianti (elettrico, idraulico, VMC).
+
+Progetto di illuminotecnica: indicazione di controsoffitti, LED, faretti e intensita luminosa.
+
+Selezione di materiali, pavimenti, rivestimenti, pietre, marmi, tinteggi, serramenti. Assistenza nella ricerca di aziende ed elaborazione preventivi con i fornitori.
+
+3 render fotorealistici degli ambienti principali inclusi.
+
+**Tempistiche:** 4-8 settimane lavorative dalla firma del contratto. Il committente avra una settimana per concordare eventuali modifiche; dopodicche si prega di confermare il progetto definitivo via mail/firma. Dopo l'approvazione, eventuali cambiamenti significativi verranno addebitati per ora di rilavorazione.
+
+## STEP 2: Pratiche Edilizie e Gara Impresa (PDF)
+
+Redazione e deposito CILA o SCIA secondo la tipologia dell'intervento. Relazione paesaggistica semplificata (vincolo: {_vincoli_str}). Notifica preliminare ASL.
+
+Coordinamento sicurezza in fase di progettazione (CSP) ai sensi del D.Lgs 81/2008.
+
+Lettere di invito a gara a 3 imprese specializzate. Analisi comparativa delle offerte e assistenza nella selezione dell'impresa esecutrice.
+
+**Tempistiche:** 3-5 settimane dal completamento del progetto esecutivo. I documenti verranno consegnati in conformita con il completamento delle fasi di lavoro.
+
+## STEP 3: Direzione Lavori e Consegna
+
+Direzione artistica e direzione lavori per tutta la durata del cantiere ({inizio_c} - {fine_c}).
+
+Coordinamento sicurezza in fase esecutiva (CSE) ai sensi del D.Lgs 81/2008.
+
+Visite periodiche di cantiere concordate con il committente. Aggiornamenti settimanali e riunioni di avanzamento secondo le necessita.
+
+Verifica conformita delle lavorazioni ai disegni esecutivi e al capitolato. Assistenza nella scelta finale di materiali in negozi e showroom.
+
+Collaudo finale, verifica difetti e lista punti da completare. Documentazione di fine lavori. Consegna chiavi: **{fine_c}**.
+
+**Tempistiche:** {inizio_c} - {fine_c} · {durata_gg} giorni lavorativi.
+
+## SERVIZI OPZIONALI
+
+### 3.1. Render fotorealistici aggiuntivi
+Modelli 3D e rendering fotorealistici delle viste concordate: viste arredate (3D) oppure video 360 della stanza.
+Investimento: {_eur(400)}/render · {_eur(900)} video 360
+
+### 3.2. Sopralluoghi e Consulenze — Direzione Artistica
+Visita al cantiere, sopralluogo, scelta materiali in negozi/showroom. Inclusi nel preventivo: 4.
+Investimento: {_eur(150)}/ora · supervisione settimanale {_eur(500)}/mese
+
+### 3.3. Gestione Acquisti Forniture
+Gestione degli acquisti tramite carta prepagata consegnata dal committente, fatturata al committente.
+Investimento: tra {_eur(300)} e {_eur(600)} secondo la quantita degli ordini
+
+### 3.4. Coordinamento Fornitori del Committente
+Nel caso il committente volesse affidare propri fornitori: coordinamento esterno e assistenza all'esecuzione.
+Investimento: {int(round(onorari/budget_lavori*100+5))}% del valore della fornitura
+
+## CONDIZIONI GENERALI
+
+Tutti i prezzi si intendono senza IVA. IVA 22% + rivalsa INPS 4% verranno applicati in fattura.
+
+Per qualsiasi controversia nascente dal presente contratto viene dichiarata la giurisdizione italiana e il foro competente per territorio.
+
+In caso di revoca del presente incarico a lavori gia iniziati, verranno addebitati tutti i costi sostenuti fino a quel momento. I costi non ancora sostenuti non verranno addebitati.
+
+Al termine del progetto il professionista potra fotografare il risultato finale per portfolio professionale, mantenendo la privacy del committente (nessuna divulgazione di dati personali).
+
+I progetti sono realizzati per questo specifico incarico e non possono essere replicati per altri immobili.
+
+Riservatezza dati: GDPR — informativa allegata al presente documento.
+
+**Esclusioni:** pratiche catastali, calcoli strutturali specialistici, certificazione acustica, collaudo CPI, acquisti e logistica materiali, disimballaggio e montaggio mobili, pulizie, gestione chiavi. Ogni attivita non specificata e esclusa.
+
+## PARTI E ACCETTAZIONE
+
+**Professionista**
 {arch_block}
 
-## E
+**Committente**
 **{client_p1}**{_cf1_line}
 **{client_p2}**{_cf2_line}
-domiciliati/residenti in {indirizzo}
+Domiciliati/residenti in {indirizzo}
 
-## OGGETTO
-Affidamento incarico professionale:
-- Progettazione architettonica preliminare/definitiva/esecutiva
-- Direzione artistica e direzione lavori
-- Pratiche edilizie e autorizzazioni paesaggistiche
-- Coordinamento per la sicurezza (CSP/CSE)
-relativo alla ristrutturazione di {indirizzo}.
+Accettando la presente proposta, il committente conferisce incarico professionale.
 
-## CORRISPETTIVO
-Onorario fisso: **€ {onorari:,.0f}** oltre oneri previdenziali e fiscali.
+**Professionista:** ___________________________
 
-Pagamento in 4 SAL:
-- SAL 1 · alla firma · 15% (€ {_sal1:,.0f})
-- SAL 2 · al deposito pratiche · 25% (€ {_sal2:,.0f})
-- SAL 3 · al 50% lavori · 25% (€ {_sal3:,.0f})
-- SAL 4 · alla consegna · 35% (€ {_sal4:,.0f})
+**Cliente {_p1_first}:** ___________________________
 
-## TERMINE
-Inizio: {today} · firma del contratto
-Direzione lavori: {inizio_c} → {fine_c}
+**Cliente {_p2_first}:** ___________________________
 
-## CLAUSOLE
-1. Foro competente: competente per territorio
-2. Riservatezza: GDPR (informativa allegata)
-3. Risoluzione: per inadempimento grave previa diffida
-4. Ritenuta a saldo: 10% liberato dopo collaudo
-
-## FIRME
-Architetto: ___________________________
-Cliente {_p1_first}: ___________________________
-Cliente {_p2_first}: ___________________________
-
-Data: {today}
-""".replace(",", ".")
+**Data:** ___________________________
+"""
     b = gen_pdf("Contratto Prestazione Professionale", contr,
-                  "Template CNAPPC 2023 · valido per firma digitale")
+                  "Template CNAPPC 2023 · valido per firma digitale", brand=brand)
+
     sp = f"{user_id}/squad-arch/{project_id}/contratto-servizi.pdf"
     url = upload(client, "user-assets", sp, b, "application/pdf")
     cli_files.append(file_meta("contratto-servizi.pdf", "06-cliente/", url, len(b), "application/pdf"))
@@ -1346,7 +1454,8 @@ Data: {today}
 ### MODALITÀ PAGAMENTO
 4 SAL · 15/25/25/35% · come da contratto principale.
 """.replace(",", ".")
-    b = gen_pdf("Preventivo Onorari Dettagliato", prev, arch_footer)
+    b = gen_pdf("Preventivo Onorari Dettagliato", prev, arch_footer, brand=brand)
+
     sp = f"{user_id}/squad-arch/{project_id}/preventivo-onorari.pdf"
     url = upload(client, "user-assets", sp, b, "application/pdf")
     cli_files.append(file_meta("preventivo-onorari.pdf", "06-cliente/", url, len(b), "application/pdf"))
@@ -1396,7 +1505,8 @@ Lei ha diritto a:
 Per esercitare i diritti: {arch_pec}
 Reclamo: Garante Privacy · garante.privacy@garante.it
 """
-    b = gen_pdf("Informativa Privacy GDPR", gdpr, "Conforme Reg. UE 2016/679")
+    b = gen_pdf("Informativa Privacy GDPR", gdpr, "Conforme Reg. UE 2016/679", brand=brand)
+
     sp = f"{user_id}/squad-arch/{project_id}/informativa-privacy-GDPR.pdf"
     url = upload(client, "user-assets", sp, b, "application/pdf")
     cli_files.append(file_meta("informativa-privacy-GDPR.pdf", "06-cliente/", url, len(b), "application/pdf"))
@@ -1474,12 +1584,36 @@ Reclamo: Garante Privacy · garante.privacy@garante.it
         {"hex": "#5C7B6F", "name": "Verde profondo", "usage": "Studio", "percentage": 10},
     ]
 
+    # Build explicit before/after pairs using RENDER_REFS → correct foto per ambiente
+    _foto_by_fname = {caption.lower().replace(" ", "-"): url
+                      for caption, url in foto_urls_for_html}
+    _foto_by_full = {name: url for name, url in foto_urls_for_html}
+    _ba_pairs = []
+    for slug, render_url in render_data:
+        ref_candidates = RENDER_REFS.get(slug, ([], ""))[0]
+        before_url = ""
+        # Try to find matching before foto by filename stem
+        for candidate in ref_candidates:
+            stem = candidate.replace(".jpg", "").replace(".JPG", "")
+            for fname, furl in foto_urls_for_html:
+                if stem.lower() in fname.lower() or fname.lower().replace(" ", "-") == stem.lower():
+                    before_url = furl
+                    break
+            if before_url:
+                break
+        if not before_url and foto_urls_for_html:
+            # fallback: use first available foto
+            before_url = foto_urls_for_html[0][1]
+        room_label = slug.replace("-progetto", "").replace("-", " ").title()
+        _ba_pairs.append((room_label, before_url, render_url))
+
     handoff.working("Generando presentazione HTML visuale completa (DS V8 · 12 sezioni)...")
     html = gen_html_presentation(
         project_data, moodboard_url, render_data,
         foto_urls=foto_urls_for_html, pinterest_urls=pin_urls_for_html,
         color_palette=color_palette, docs_by_category=docs_by_cat,
         architect_profile=architect_profile,
+        ba_pairs=_ba_pairs,
     )
     sp = f"{user_id}/squad-arch/{project_id}/presentazione-cliente.html"
     url = upload(client, "user-assets", sp, html.encode("utf-8"), "text/html")
@@ -1514,7 +1648,8 @@ Reclamo: Garante Privacy · garante.privacy@garante.it
 - Visite cantiere periodiche concordate
 """
     b = gen_pdf(f"Timeline Progetto · {project_name}", timeline,
-                  arch_footer)
+                  arch_footer, brand=brand)
+
     sp = f"{user_id}/squad-arch/{project_id}/timeline-cliente-90gg.pdf"
     url = upload(client, "user-assets", sp, b, "application/pdf")
     cli_files.append(file_meta("timeline-cliente-90gg.pdf", "06-cliente/", url, len(b), "application/pdf"))
@@ -1572,7 +1707,7 @@ Reclamo: Garante Privacy · garante.privacy@garante.it
         ["31/10/2026", "Costi cantiere CSE", 0, 500, 18000],
     ]
     b = gen_xlsx(["Data", "Descrizione", "Entrata €", "Uscita €", "Saldo €"],
-                   cf_rows, "Cash Flow Proiezione")
+                   cf_rows, "Cash Flow Proiezione", brand=brand)
     sp = f"{user_id}/squad-arch/{project_id}/cash-flow-proiezione.xlsx"
     url = upload(client, "user-assets", sp, b, mime_for("cash-flow-proiezione.xlsx"))
     studio_files.append(file_meta("cash-flow-proiezione.xlsx", "07-studio-interno/", url, len(b), mime_for("cash-flow-proiezione.xlsx")))
@@ -1640,7 +1775,8 @@ In nome dei Signori {client_names}, La invitiamo a presentare offerta per i lavo
 Cordiali saluti,
 {arch_name} · {arch_ordine} · {arch_company} · per conto del committente
 """.replace(",", ".")
-    b = gen_pdf(f"Invito Gara Impresa · {project_name}", lettera, arch_footer)
+    b = gen_pdf(f"Invito Gara Impresa · {project_name}", lettera, arch_footer, brand=brand)
+
     sp = f"{user_id}/squad-arch/{project_id}/lettera-invito-gara.pdf"
     url = upload(client, "user-assets", sp, b, "application/pdf")
     impresa_extra.append(file_meta("lettera-invito-gara.pdf", "05-impresa/", url, len(b), "application/pdf"))
@@ -1753,6 +1889,7 @@ def main():
     arch_ordine_main = profile["italian_credentials"]["ordine_professionale"]
     today_str = datetime.now(timezone.utc).strftime("%d/%m/%Y")
     arch_footer_main = f"{arch_name_main} · {arch_ordine_main}" + (f" · {arch_company_main}" if arch_company_main else "") + f" · {today_str}"
+    brand_main = profile.get("brand", {})
 
     # ── Parse briefing BEFORE bootstrap ───────────────────────────────────────
     briefing_path = sample_input_dir / "briefing-cliente.md"
@@ -1932,7 +2069,8 @@ def main():
     bp_md = "## BRIEFING STRUTTURATO · 12 SEZIONI UNI 11337-7\n\n"
     for k, v in brief_struct.items():
         bp_md += f"### {k.replace('_', ' ').upper()}\n{json.dumps(v, ensure_ascii=False, indent=2)}\n\n"
-    brief_pdf = gen_pdf("Briefing Strutturato · UNI 11337", bp_md, arch_footer_main)
+    brief_pdf = gen_pdf("Briefing Strutturato · UNI 11337", bp_md, arch_footer_main, brand=brand_main)
+
     sp = f"{user_id}/squad-arch/{project_id}/brief-strutturato.pdf"
     bp_url = upload(client, "user-assets", sp, brief_pdf, "application/pdf")
 
@@ -1992,7 +2130,8 @@ def main():
 - Soprintendenza paesaggistica → 60 giorni
 - Notifica ASL → contestuale inizio lavori
 """
-    reg_pdf = gen_pdf(f"Analisi Regolamentare · {_pn}", reg_md, arch_footer_main)
+    reg_pdf = gen_pdf(f"Analisi Regolamentare · {_pn}", reg_md, arch_footer_main, brand=brand_main)
+
     sp = f"{user_id}/squad-arch/{project_id}/analisi-regolamentare.pdf"
     reg_url = upload(client, "user-assets", sp, reg_pdf, "application/pdf")
     insert_step(client, execution_id, "@regolatorio-it", 1,
@@ -2045,7 +2184,8 @@ def main():
 La presente è stima preliminare. APE definitivo da emettere a fine lavori da tecnico abilitato (Cened+).
 """
     ape_pdf = gen_pdf(f"APE Preliminare · {_pn}", ape_md,
-                        f"{arch_footer_main} · per ing. termotecnico")
+                        f"{arch_footer_main} · per ing. termotecnico", brand=brand_main)
+
     sp = f"{user_id}/squad-arch/{project_id}/APE-preliminare.pdf"
     ape_url = upload(client, "user-assets", sp, ape_pdf, "application/pdf")
 
@@ -2087,7 +2227,8 @@ Building targets 2030:
 - Embodied: 65% reduction vs business-as-usual ✅
 """
     lca_pdf = gen_pdf(f"LCA Materiali Preliminare · {_pn}", lca_md,
-                        f"Mazria-style analysis · {arch_footer_main}")
+                        f"Mazria-style analysis · {arch_footer_main}", brand=brand_main)
+
     sp = f"{user_id}/squad-arch/{project_id}/LCA-materiali-preliminare.pdf"
     lca_url = upload(client, "user-assets", sp, lca_pdf, "application/pdf")
 
