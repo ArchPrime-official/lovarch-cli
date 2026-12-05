@@ -4,6 +4,7 @@
     lovarch crea spesa 240 "Ferramenta — cantiere Rossi"
     lovarch crea entrata 3500 "Acconto progetto Bianchi"
     lovarch crea progetto "Appartamento Rossi" --cliente "Mario Rossi" --mq 80
+    lovarch crea progetto "Smith Residence" --sqft 860          # convertiti in m²
     lovarch crea task "Preparare rilievo" --scadenza 2026-08-01
     lovarch crea proposta "Ristrutturazione Rossi" --cliente "Mario Rossi" --totale 12000
     lovarch crea contratto "Incarico Rossi" --cliente "Mario Rossi"
@@ -173,13 +174,39 @@ def project_command(
     nome: str = typer.Argument(..., help="Nome del progetto/cantiere."),
     cliente: str = typer.Option(None, "--cliente"),
     tipologia: str = typer.Option(None, "--tipologia"),
-    mq: float = typer.Option(None, "--mq", help="Superficie in m²."),
+    mq: str = typer.Option(None, "--mq", help="Superficie in m² (accetta anche «860 sq ft»)."),
+    sqft: str = typer.Option(None, "--sqft", help="Superficie in ft² (sq ft): salvata in m²."),
     inizio: str = typer.Option(None, "--inizio", help="AAAA-MM-GG"),
 ) -> None:
     """Crea un progetto/cantiere."""
+    square_meters, typed_unit = _superficie_m2(mq, sqft)
     p = _write("create_project", name=nome, client_name=cliente, typology=tipologia,
-               square_meters=mq, start_date=inizio)
+               square_meters=square_meters, start_date=inizio)
     _ok(f"Progetto creato: [bold]{nome}[/bold]", p, "Vedi: lovarch dati progetti")
+    if typed_unit == "ft2":
+        from lovarch_cli.units import fmt_sqft
+
+        console.print(f"[dim]Superficie: {fmt_sqft(square_meters)} "
+                      f"(salvata come {square_meters:g} m²)[/dim]")
+
+
+def _superficie_m2(mq: str | None, sqft: str | None) -> tuple[float | None, str | None]:
+    """--mq / --sqft → (m², unità digitata). Il dato della Lovarch è metrico. LV-259 F6."""
+    from lovarch_cli.units import parse_area
+
+    if mq is not None and sqft is not None:
+        err_console.print("[red]✗ Usa --mq oppure --sqft, non entrambi.[/red]")
+        raise typer.Exit(2)
+    raw, default = (mq, "m2") if mq is not None else (sqft, "ft2")
+    if raw is None:
+        return None, None
+    try:
+        value, unit = parse_area(raw, default=default)
+    except ValueError as exc:
+        err_console.print(f"[red]✗ {exc}[/red]")
+        raise typer.Exit(2)
+    # m² go as typed; from ft² round to the cm² (860 sq ft → 79.9 m² → 860 sq ft).
+    return (round(value, 2) if unit == "ft2" else value), unit
 
 
 @crea_app.command("fornitore")

@@ -181,16 +181,22 @@ def _to_float(text: str, *, thousands: bool = False) -> float:
     return float(t)
 
 
-def parse_area_m2(value: Any, *, default: str = "m2") -> float:
-    """Superficie digitata → m². Accetta «80», «80 mq», «80 m²», «860 sq ft»,
-    «860 ft²», «860 sf», «1,200 sqft». Un numero nudo usa `default` ('m2'|'ft2')."""
+def parse_area(value: Any, *, default: str = "m2") -> tuple[float, str]:
+    """Superficie digitata → (m², unità digitata 'm2'|'ft2'). Accetta «80»,
+    «80 mq», «80 m²», «860 sq ft», «860 ft²», «860 sf», «1,200 sqft».
+    Un numero nudo usa `default` ('m2'|'ft2')."""
     t = str(value).strip().lower()
     m = _AREA_RE.match(t)
     if not m:
         raise ValueError(f"superficie non valida: {value!r} (es. 80 mq · 860 sq ft)")
     unit = "ft2" if m.group("ft2") else ("m2" if m.group("m2") else default)
     n = _to_float(m.group("num"), thousands=unit == "ft2")
-    return n / SQFT_PER_M2 if unit == "ft2" else n
+    return (n / SQFT_PER_M2 if unit == "ft2" else n), unit
+
+
+def parse_area_m2(value: Any, *, default: str = "m2") -> float:
+    """Come `parse_area`, solo i m²."""
+    return parse_area(value, default=default)[0]
 
 
 def parse_length_m(value: Any, *, default: str = "m") -> float:

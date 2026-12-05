@@ -79,7 +79,8 @@ def progetto_command(project_id: str = typer.Argument(..., help="ID del progetto
     data = _fetch("project_get", id=target)
     p = data["project"]
     console.print(f"[bold gold1]{p.get('name')}[/bold gold1] — {p.get('status')} · "
-                  f"{p.get('typology') or ''} {p.get('square_meters') or ''}mq · cliente {p.get('client_name') or '—'}")
+                  f"{p.get('typology') or ''} {_superficie(p.get('square_meters'))} · "
+                  f"cliente {p.get('client_name') or '—'}")
     if data.get("phases"):
         t = Table(title="Fasi", header_style="bold")
         for c in ("Fase", "Stato", "Inizio", "Fine"):
@@ -99,6 +100,18 @@ def progetto_command(project_id: str = typer.Argument(..., help="ID del progetto
     if data.get("documents"):
         console.print(f"Documenti: {len(data['documents'])} (ultimi: "
                       + ", ".join(d.get("name", "?") for d in data["documents"][:3]) + ")")
+
+
+def _superficie(square_meters) -> str:
+    """square_meters (sempre m² nel dato) nell'unità dell'utente — LV-259 F6."""
+    from lovarch_cli.units import IMPERIAL, fmt_sqft, resolve_cli_units
+
+    if square_meters and resolve_cli_units() == IMPERIAL:
+        try:
+            return fmt_sqft(float(square_meters))
+        except (TypeError, ValueError):
+            pass
+    return f"{square_meters or ''}mq"
 
 
 @dati_app.command("finanze")

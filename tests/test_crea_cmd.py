@@ -100,3 +100,81 @@ def test_empty_options_are_not_sent():
     # zero é valor legítimo (importo 0 tem de chegar ao server e ser rifiutato lá,
     # não sumir silenciosamente no cliente)
     assert _clean({"value": 0}) == {"value": 0}
+
+
+# ── Superficie in sq ft (LV-259 F6 D-162 / D-163) ─────────────────────────────
+
+def _invoke_progetto(monkeypatch, args):
+    from typer.testing import CliRunner
+
+    from lovarch_cli.commands import crea_cmd
+
+    sent = {}
+
+    def fake_write(action, **params):
+        sent.update(params, action=action)
+        return {"ok": True, "data": {"id": "p-123"}}
+
+    monkeypatch.setattr(crea_cmd, "_write", fake_write)
+    monkeypatch.setattr(crea_cmd, "_print_workspace_if_shared", lambda: None)
+    r = CliRunner().invoke(crea_cmd.crea_app, ["progetto", "Casa", *args])
+    return r, sent
+
+
+def test_crea_progetto_mq_unchanged(monkeypatch):
+    r, sent = _invoke_progetto(monkeypatch, ["--mq", "80"])
+    assert r.exit_code == 0, r.output
+    assert sent["square_meters"] == 80.0
+    assert "sq ft" not in r.output
+
+
+def test_crea_progetto_sqft_is_saved_in_m2(monkeypatch):
+    r, sent = _invoke_progetto(monkeypatch, ["--sqft", "860"])
+    assert r.exit_code == 0, r.output
+    assert sent["square_meters"] == 79.9          # 860 / 10.7639, cm² precision
+    assert "860 sq ft" in r.output and "79.9 m²" in r.output
+
+
+def test_crea_progetto_mq_with_sqft_text(monkeypatch):
+    r, sent = _invoke_progetto(monkeypatch, ["--mq", "1,200 sq ft"])
+    assert r.exit_code == 0, r.output
+    assert sent["square_meters"] == 111.48
+
+
+def test_crea_progetto_area_errors(monkeypatch):
+    r, sent = _invoke_progetto(monkeypatch, ["--mq", "80", "--sqft", "860"])
+    assert r.exit_code == 2 and not sent
+    r, sent = _invoke_progetto(monkeypatch, ["--sqft", "tanti"])
+    assert r.exit_code == 2 and not sent
+    r, sent = _invoke_progetto(monkeypatch, [])
+    assert r.exit_code == 0 and "square_meters" in sent and sent["square_meters"] is None
+
+
+def _invoke_dati_progetto(monkeypatch, square_meters):
+    from typer.testing import CliRunner
+
+    from lovarch_cli.commands import dati_cmd
+
+    def fake_fetch(resource, **params):
+        return {"project": {"name": "Casa", "status": "active", "typology": "villa",
+                            "square_meters": square_meters, "client_name": "Rossi"}}
+
+    monkeypatch.setattr(dati_cmd, "_fetch", fake_fetch)
+    return CliRunner().invoke(dati_cmd.dati_app, ["progetto", "0" * 36])
+
+
+def test_dati_progetto_metric_unchanged(monkeypatch):
+    monkeypatch.setattr("lovarch_cli.units.resolve_cli_units", lambda: "metric")
+    r = _invoke_dati_progetto(monkeypatch, 80)
+    assert "villa 80mq · cliente Rossi" in r.output
+    r = _invoke_dati_progetto(monkeypatch, None)
+    assert "villa mq · cliente Rossi" in r.output
+
+
+def test_dati_progetto_imperial_shows_sqft(monkeypatch):
+    monkeypatch.setattr("lovarch_cli.units.resolve_cli_units", lambda: "imperial")
+    r = _invoke_dati_progetto(monkeypatch, 79.9)
+    assert r.exit_code == 0, r.output
+    assert "villa 860 sq ft · cliente Rossi" in r.output
+    r = _invoke_dati_progetto(monkeypatch, "n/d")   # garbage stays as it was
+    assert "n/dmq" in r.output
