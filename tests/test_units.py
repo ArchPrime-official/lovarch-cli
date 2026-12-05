@@ -3,6 +3,14 @@ from __future__ import annotations
 
 import pytest
 from typer.testing import CliRunner
+import re
+
+# o CI do GitHub força cor no rich: «--units» chega como «-\x1b[…m-units». Os asserts comparam o texto sem cor.
+_ANSI = re.compile(r"\x1b\[[0-9;]*m")
+
+
+def _plain(text: str) -> str:
+    return _ANSI.sub("", text)
 
 from lovarch_cli import units
 from lovarch_cli.units import (
@@ -128,7 +136,7 @@ def test_global_units_flag(monkeypatch):
 
     r = CliRunner().invoke(app, ["--units", "furlong", "info"])
     assert r.exit_code != 0
-    assert "--units" in r.output
+    assert "--units" in _plain(r.output)
 
 
 # ── output ────────────────────────────────────────────────────────────────────
@@ -232,7 +240,7 @@ def test_help_documents_imperial_input(monkeypatch):
     def help_of(*args):
         r = CliRunner().invoke(app, [*args, "--help"], env={"COLUMNS": "200"})
         assert r.exit_code == 0, r.output
-        return r.output
+        return _plain(r.output)
 
     assert "--units" in help_of() and "imperial" in help_of()
     assert "--sqft" in help_of("crea", "progetto")
