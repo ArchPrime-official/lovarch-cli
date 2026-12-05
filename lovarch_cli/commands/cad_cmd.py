@@ -3,11 +3,16 @@
     lovarch cad genera -o pianta.dxf                       # standard 7-room flat
     lovarch cad genera --rooms rooms.json -o pianta.dxf    # your rooms
     lovarch cad genera --brief "attico 90mq, 2 camere" -o pianta.dxf   # AI layout (crediti)
+    lovarch --units imperial cad genera -o plan.dxf        # inches, ft-in, sq ft
 
 Deterministic geometry (ezdxf) laid out on the 9 ISO layers with a CNAPPC
 cartiglio — no credits for the geometry. `--brief` uses the platform AI only to
 turn a description into a room list (that step debits credits). The output passes
 `lovarch verifica misure`.
+
+Units (LV-259 F6): the user's Lovarch preference (or `lovarch --units`). In
+imperial the DXF is drawn in inches with ft-in dimensions and sq ft areas, the
+terminal shows ft-in/sq ft and `--rooms` takes `width_ft`/`height_ft`.
 """
 from __future__ import annotations
 
@@ -35,24 +40,39 @@ _LAYOUT_SYSTEM = (
     "Usa nomi italiani standard (ingresso, soggiorno, cucina, studio, camera, "
     "bagno, lavanderia). Dimensioni realistiche e coerenti con la superficie."
 )
+# Imperial users describe the flat in feet/sq ft: ask for round feet directly.
+_LAYOUT_SYSTEM_IMPERIAL = (
+    "Sei un assistente di progettazione. Data una descrizione, restituisci SOLO "
+    "JSON valido con la lista degli ambienti e le dimensioni in PIEDI (ft): "
+    '{"rooms": [{"name": "soggiorno", "width_ft": 16, "height_ft": 13}, ...]}. '
+    "Usa nomi italiani standard (ingresso, soggiorno, cucina, studio, camera, "
+    "bagno, lavanderia). Dimensioni realistiche in piedi interi o mezzi piedi, "
+    "coerenti con la superficie (in sq ft se indicata)."
+)
 
 
 @cad_app.command("genera")
 def genera_command(
     output: Path = typer.Option(Path("pianta.dxf"), "--output", "-o", help="File DXF di output."),
-    rooms_file: Path = typer.Option(None, "--rooms", help="JSON con la lista ambienti."),
+    rooms_file: Path = typer.Option(
+        None, "--rooms",
+        help="JSON ambienti: [{name, width_m, height_m}] o, in piedi, [{name, width_ft, height_ft}].",
+    ),
     brief: str = typer.Option(None, "--brief", help="Descrizione → layout via IA (crediti)."),
     progetto: str = typer.Option("Progetto", "--progetto"),
     cliente: str = typer.Option("Cliente", "--cliente"),
     architetto: str = typer.Option("Arch.", "--architetto"),
-    scala: str = typer.Option("1:100", "--scala"),
+    scala: str = typer.Option(None, "--scala", help='Default 1:100 (imperiale: 1/8" = 1\'-0").'),
     data: str = typer.Option("", "--data"),
     verifica: bool = typer.Option(True, "--verifica/--no-verifica", help="Verifica il DXF generato."),
     language: str = typer.Option(None, "--language"),
 ) -> None:
     """Genera una pianta DXF (9 layer ISO + cartiglio CNAPPC)."""
     from lovarch_cli.cad import generate_floorplan
+    from lovarch_cli.units import IMPERIAL, fmt_ft_in, fmt_sqft, resolve_cli_units
 
+    units = resolve_cli_units()
+    imperial = units == IMPERIAL
     rooms = None
     credits_charged = 0
 
@@ -68,7 +88,8 @@ def genera_command(
             raise typer.Exit(1)
         try:
             res = asyncio.run(LovarchAiGateway(session).generate_text(
-                brief, role="executor", system=_LAYOUT_SYSTEM, max_tokens=800,
+                brief, role="executor",
+                system=_LAYOUT_SYSTEM_IMPERIAL if imperial else _LAYOUT_SYSTEM, max_tokens=800,
                 language=language or current_lang(), operation_type="cad:layout",
             ))
             credits_charged = res.credits_charged
@@ -87,17 +108,26 @@ def genera_command(
 
     result = generate_floorplan(
         rooms, out_path=output, progetto=progetto, cliente=cliente,
-        architetto=architetto, scala=scala, data=data,
+        architetto=architetto, scala=scala, data=data, units=units,
     )
 
     table = Table(title=f"CAD generato — {result.path}", header_style="bold gold1")
     table.add_column("Ambiente", style="cyan")
-    table.add_column("L (m)", justify="right")
-    table.add_column("H (m)", justify="right")
-    for r in result.rooms:
-        table.add_row(str(r["label"]), f"{r['width_m']:.2f}", f"{r['height_m']:.2f}")
+    if imperial:
+        table.add_column("L (ft-in)", justify="right")
+        table.add_column("H (ft-in)", justify="right")
+        for r in result.rooms:
+            table.add_row(str(r["label"]), fmt_ft_in(r["width_m"]), fmt_ft_in(r["height_m"]))
+        # From the unrounded rooms, so it matches the cartiglio to the sq ft.
+        area_txt = fmt_sqft(sum(r["width_m"] * r["height_m"] for r in result.rooms))
+    else:
+        table.add_column("L (m)", justify="right")
+        table.add_column("H (m)", justify="right")
+        for r in result.rooms:
+            table.add_row(str(r["label"]), f"{r['width_m']:.2f}", f"{r['height_m']:.2f}")
+        area_txt = f"{result.total_area_m2} mq"
     console.print(table)
-    console.print(f"[green]✓[/green] {result.path} · {result.total_area_m2} mq · {result.layers} layer ISO"
+    console.print(f"[green]✓[/green] {result.path} · {area_txt} · {result.layers} layer ISO"
                   + (f" · crediti: {credits_charged}" if credits_charged else " · gratis"))
 
     if verifica:
