@@ -18,6 +18,7 @@ Subcommand structure:
 
 Global flags:
     --lang {it,pt,en,es}  → override detected language
+    --units {metric,imperial} → override the measurement unit (default: Lovarch profile)
     --version             → print version and exit
     --verbose             → verbose logging
 """
@@ -89,6 +90,16 @@ def main(
             help="Output dettagliato per debug.",
         ),
     ] = False,
+    units: Annotated[
+        Optional[str],
+        typer.Option(
+            "--units",
+            help=(
+                "Unità di misura: metric o imperial (piedi/pollici, sq ft). "
+                "Default: la preferenza del tuo profilo Lovarch."
+            ),
+        ),
+    ] = None,
 ) -> None:
     """lovarch-cli — global flags handler."""
     # Resolve --lang precedence: explicit flag > $LOVARCH_LANG > $LANG > 'it'.
@@ -96,9 +107,18 @@ def main(
     # env detection if the override is invalid.
     if lang is not None:
         set_current_lang(lang)
+    # --units > $LOVARCH_UNITS > preferenza del profilo (cli-user-context) > metric.
+    # Il dato della Lovarch resta metrico: si converte solo in ingresso/uscita.
+    from lovarch_cli.units import set_current_units
+
+    try:
+        set_current_units(units)
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc), param_hint="--units") from exc
     ctx.ensure_object(dict)
     ctx.obj["lang"] = lang
     ctx.obj["verbose"] = verbose
+    ctx.obj["units"] = units
 
     # Keep the Claude Code skills (/lovarch-*) in lockstep with the installed
     # CLI: install on first run, refresh on upgrade. Cheap + best-effort — see
