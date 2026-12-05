@@ -202,6 +202,20 @@ lovarch skills install
 
 Vedi `arch --help` per dettagli completi.
 
+### Unità imperiali (piedi/pollici, sq ft)
+
+Il CLI segue la preferenza «Unità di misura» del tuo profilo Lovarch
+(`lovarch context show` → `Unità`). In **imperiale** legge e scrive in piedi,
+pollici e ft²; il dato salvato nella Lovarch resta metrico (si converte solo
+all'ingresso e all'uscita). Per forzare un'unità: `lovarch --units imperial …`
+(o `--units metric`, o `LOVARCH_UNITS=imperial`).
+
+```bash
+lovarch --units imperial cad genera -o plan.dxf        # DXF in pollici, quote 12'-6", aree in sq ft
+lovarch crea progetto "Smith Residence" --sqft 860      # salvato come 79,9 m²
+lovarch cad ifc --height 9ft                            # 9 ft = 2,74 m
+```
+
 ## Skills — usa il TUO agente (Claude Code, Codex...)
 
 Se usi già un agente con un suo modello, il TESTO lo genera lui (zero crediti

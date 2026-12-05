@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from lovarch_cli import units as _units
 from lovarch_cli.agents.prompts import AGENTS
 from lovarch_cli.ai import AiGatewayError, LovarchAiGateway
 
@@ -32,6 +33,17 @@ AGENT_TAIL = (
     "locali) senza dichiararli come ipotesi."
 )
 
+# Appended when the user works in imperial (LV-259 F6). The platform data and
+# every value sent to the API stay metric; only what the user READS changes.
+IMPERIAL_RULE = (
+    "\n\nUNITÀ DI MISURA: l'utente lavora nel sistema IMPERIALE. Scrivi TUTTE le "
+    "misure in piedi e pollici (es. 12'-6\") e le superfici in ft² (sq ft), mai in "
+    "metri, cm o mq. I dati della piattaforma arrivano in metri: convertili "
+    "(1 m = 3,2808 ft · 1 m² = 10,7639 ft²). Quello che va all'API Lovarch "
+    "(comandi, parametri) resta metrico. Le norme italiane (DM, NTC…) fissano i "
+    "limiti in metri: riportali in metri con la conversione tra parentesi."
+)
+
 
 async def personalize_system(
     gateway: LovarchAiGateway,
@@ -40,8 +52,9 @@ async def personalize_system(
     lead_id: str | None = None,
     language: str = "it",
 ) -> tuple[str, str]:
-    """Best-effort personalization: prepend the user's context prompt_block and
-    honor the mandatory preferred_language. Returns (system, language)."""
+    """Best-effort personalization: prepend the user's context prompt_block,
+    honor the mandatory preferred_language and, in imperial, the unit rule.
+    Returns (system, language)."""
     try:
         bundle = await gateway.get_user_context(lead_id=lead_id)
         block = bundle.get("prompt_block") if isinstance(bundle, dict) else None
@@ -50,8 +63,11 @@ async def personalize_system(
         lang = ((bundle or {}).get("preferences") or {}).get("preferred_language") if isinstance(bundle, dict) else None
         if lang:
             language = lang
+        _units.remember_bundle(bundle)
     except (AiGatewayError, AttributeError):
         pass  # personalization is optional; the agent still runs
+    if _units.is_imperial():
+        system = f"{system}{IMPERIAL_RULE}"
     return system, language
 
 
@@ -96,9 +112,12 @@ async def fetch_account_digest(gateway: LovarchAiGateway) -> str:
     return "\n\n".join(parts)
 
 
-async def fetch_model_digest(gateway: LovarchAiGateway, cad_id: str) -> str:
+async def fetch_model_digest(
+    gateway: LovarchAiGateway, cad_id: str, *, units: str = _units.METRIC
+) -> str:
     """Digest of a CAD/BIM model's extracted data (rooms/areas/materials) for
-    agents with ``wants_model_data`` — real quantities instead of estimates."""
+    agents with ``wants_model_data`` — real quantities instead of estimates.
+    In imperial the areas read in sq ft, with the platform's m² in brackets."""
     try:
         r = await gateway.data("model_data", cad_id=cad_id)
     except (AiGatewayError, AttributeError):
@@ -106,14 +125,22 @@ async def fetch_model_digest(gateway: LovarchAiGateway, cad_id: str) -> str:
     d = (r or {}).get("data") if isinstance(r, dict) else None
     if not isinstance(d, dict):
         return ""
+    def area(v) -> str:
+        if units == _units.IMPERIAL:
+            try:
+                return f"{_units.fmt_sqft(float(v))} ({v} m²)"
+            except (TypeError, ValueError):
+                pass
+        return f"{v} mq"
+
     parts = []
     if d.get("superficie_totale_mq"):
-        parts.append(f"Superficie totale: {d['superficie_totale_mq']} mq · "
+        parts.append(f"Superficie totale: {area(d['superficie_totale_mq'])} · "
                      f"{d.get('contagem_ambienti', 0)} ambienti")
     amb = d.get("ambienti") or []
     if amb:
         parts.append("AMBIENTI (dal modello CAD/BIM):\n" + "\n".join(
-            f"- {a.get('nome')}: {a.get('area')} mq" for a in amb[:60]))
+            f"- {a.get('nome')}: {area(a.get('area'))}" for a in amb[:60]))
     cat = d.get("contagem_per_categoria") or {}
     if cat:
         parts.append("Oggetti per categoria: "
@@ -156,7 +183,7 @@ async def run_agent(
     # Model-driven agents (computo/capitolato): use REAL quantities from a CAD
     # model when the caller passed --cad <id>.
     if persona.wants_model_data and cad_id:
-        model = await fetch_model_digest(gateway, cad_id)
+        model = await fetch_model_digest(gateway, cad_id, units=_units.current_units())
         if model:
             brief = f"{brief}\n\n=== DATI DAL MODELLO CAD/BIM ===\n{model}"
 

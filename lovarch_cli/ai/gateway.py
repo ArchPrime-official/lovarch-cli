@@ -249,19 +249,21 @@ class LovarchAiGateway:
             is_admin=bool(data.get("is_admin", False)),
         )
 
-    async def get_user_context(self, lead_id: str | None = None) -> dict:
+    async def get_user_context(
+        self, lead_id: str | None = None, *, timeout: float = 60.0
+    ) -> dict:
         """Fetch the personalization bundle (cli-user-context).
 
         Returns the raw bundle dict — brand, style, fiscal, signature_line,
-        preferences (incl. mandatory output language) and ``prompt_block``
-        ready to prepend to any agent prompt.
+        preferences (incl. mandatory output language and ``measurement_unit``)
+        and ``prompt_block`` ready to prepend to any agent prompt.
         """
         body: dict[str, object] = {}
         if lead_id:
             body["lead_id"] = lead_id
         try:
             response = await self._session.request(
-                "POST", "/functions/v1/cli-user-context", json=body, timeout=60.0
+                "POST", "/functions/v1/cli-user-context", json=body, timeout=timeout
             )
         except httpx.TimeoutException as exc:
             raise AiGatewayError(_timeout_message('Operazione')) from exc

@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.13.0] — 2026-12-05
+
+### Added
+- **Unità imperiali (piedi/pollici, sq ft).** Chi sceglie «Imperiale» nel profilo Lovarch ora legge e digita in piedi, pollici e ft² anche nel CLI; il dato salvato resta metrico (si converte solo all'ingresso e all'uscita). Con il metrico non cambia niente.
+  - Flag globale **`--units metric|imperial`** (come `--lang`) e `LOVARCH_UNITS`; senza flag vale la preferenza del profilo (`cli-user-context`), senza login il metrico.
+  - **`cad genera`** in imperiale: DXF in pollici (`$INSUNITS = 1`), quote in piedi-pollici (12'-6"), etichette e cartiglio in sq ft, barra di scala 0–16 ft, scala predefinita 1/8" = 1'-0", appartamento tipo in piedi tondi. Il terminale mostra L/H in ft-in e la superficie in sq ft. `--rooms` accetta `width_ft`/`height_ft` (anche `12'6"`); `--brief` chiede il layout in piedi.
+  - **`cad ifc`**: `--height 9ft` / `8'6"` / `270 cm` (numero nudo nella tua unità), `--rooms` in piedi; superficie in sq ft.
+  - **`crea progetto --sqft 860`** (salvato in m²); `--mq` accetta anche «860 sq ft». **`dati progetto`** mostra la superficie in sq ft.
+  - **Agenti** (`agent`, `progetto interni`, workflow) e **skills** (interior-designer, capitolato, progetto, direzione-lavori): in imperiale scrivono le misure in piedi/pollici e ft²; i dati del modello CAD/BIM arrivano in sq ft (con i m² tra parentesi).
+  - **`verifica dati-modello`** riconosce le voci in sf/sq ft/ft² (convertite in m² prima del confronto) e in imperiale riporta in sq ft; **`verifica accessibilita`** tiene il limite di legge in metri (DM 236/89) e cita anche la conversione in piedi/pollici.
+
+### Technical
+- `lovarch_cli/units.py`: risoluzione dell'unità (flag > env > `cli-user-context` > metrico, best-effort: un errore di rete non blocca il comando), parsing (`12'6"`, `9 ft`, `860 sq ft`, `1,200 sqft`) e formattazione (`12'-6 1/2"`, `1,076 sq ft`). `get_user_context` accetta `timeout`.
+- DXF imperiale: `DIMLUNIT = 4` con 1/16" e `$DIMLFAC = 1` (il setup di ezdxf mette 100, metri → cm); ezdxf non formatta le unità architettoniche, quindi la quota viene disegnata col testo ft-in e poi riportata a «misurata» (`<>`), così resta associativa nel CAD. Il DXF metrico è identico, entità per entità, a quello di prima.
+
 ## [0.12.3] — 2026-10-18
 
 ### Changed

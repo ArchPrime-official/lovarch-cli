@@ -57,5 +57,11 @@ mai esporre costi in dollari, solo in crediti.
 
 ## Regole
 - Lingua: SEMPRE quella di `preferences.preferred_language`.
+- Unità: `preferences.measurement_unit` (da `lovarch context show --json`). Se è
+  `imperial`, TUTTE le misure in piedi e pollici (es. 12'-6") e le superfici in
+  ft² (sq ft) — mai m, cm o mq; i dati di Lovarch arrivano in metri: converti
+  (1 m = 3,2808 ft · 1 m² = 10,7639 ft²). Nei comandi `lovarch` usa `--sqft` o
+  le misure in piedi (il dato salvato resta metrico). Le norme italiane restano
+  in metri, con la conversione tra parentesi.
 - Costi: parla SOLO di crediti Lovarch, mai di costi API/USD.
 - Concreto, niente riempitivi; firma con `signature_line` quando produci un documento.

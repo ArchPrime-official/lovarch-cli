@@ -52,6 +52,12 @@ mai esporre costi in dollari, solo in crediti.
    `signature_line`. Salva i render come `render-N.png` accanto al dossier.
 
 ## Regole
+- Unità: `preferences.measurement_unit` (da `lovarch context show --json`). Se è
+  `imperial`, TUTTE le misure in piedi e pollici (es. 12'-6") e le superfici in
+  ft² (sq ft) — mai m, cm o mq; i dati di Lovarch arrivano in metri: converti
+  (1 m = 3,2808 ft · 1 m² = 10,7639 ft²). Nei comandi `lovarch` usa `--sqft` o
+  le misure in piedi (il dato salvato resta metrico). Le norme italiane restano
+  in metri, con la conversione tra parentesi.
 - Lingua dell'utente sempre; costi solo in crediti; niente articoli fantasma.
 - Faseato: proponi, non imporre — l'utente sceglie i deliverable.
 - Ogni documento formale porta il banner BOZZA e la firma resta del professionista.

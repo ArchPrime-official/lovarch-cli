@@ -25,7 +25,8 @@ autenticato)*, spiega il valore e invita ad attivare/ricaricare il piano — sen
 mai esporre costi in dollari, solo in crediti.
 
 ## Flusso
-1. `lovarch context show --json` → firma, lingua obbligatoria.
+1. `lovarch context show --json` → firma, lingua obbligatoria, unità
+   (`preferences.measurement_unit`).
 2. Raccogli: tipo di intervento, mq, consegna target, imprese coinvolte.
 3. **Produci TU** in markdown:
    - CRONOPROGRAMMA realistico per fasi (demolizioni → impianti → opere edili
@@ -41,3 +42,11 @@ mai esporre costi in dollari, solo in crediti.
 ## Verifica DXF (grátis!)
 Se l'utente ha tavole DXF: `lovarch verifica misure tavola.dxf` — controllo
 deterministico di layer ISO/etichette/cartiglio, NESSUN credito.
+
+## Unità di misura
+- Unità: `preferences.measurement_unit` (da `lovarch context show --json`). Se è
+  `imperial`, TUTTE le misure in piedi e pollici (es. 12'-6") e le superfici in
+  ft² (sq ft) — mai m, cm o mq; i dati di Lovarch arrivano in metri: converti
+  (1 m = 3,2808 ft · 1 m² = 10,7639 ft²). Nei comandi `lovarch` usa `--sqft` o
+  le misure in piedi (il dato salvato resta metrico). Le norme italiane restano
+  in metri, con la conversione tra parentesi.
