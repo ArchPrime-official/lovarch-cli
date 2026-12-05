@@ -6,6 +6,9 @@ described dimensions/solutions fail the three levels — accessibilità,
 visitabilità, adattabilità — and the mandatory prescriptive parameters (porte,
 corridoi, rampe, servizi igienici, dislivelli). ADVISORY: the sworn accessibility
 declaration (relazione L.13) is signed by the tecnico abilitato (BOZZA).
+
+Imperial (LV-259 F6): the Italian law is metric, so the limits stay in metres;
+for imperial users the verifier also gets them in ft-in and quotes both.
 """
 from __future__ import annotations
 
@@ -13,6 +16,7 @@ import json
 from dataclasses import dataclass, field
 from typing import Any
 
+from lovarch_cli.units import IMPERIAL, METRIC, fmt_ft_in
 from lovarch_cli.verify.normativa import NormativaError, _parse_json, extract_text
 
 # Prescriptive parameters DM 236/89 (used to prompt the verifier).
@@ -24,6 +28,20 @@ DM236_PARAMS = [
     "dislivelli/soglie: ≤ 2,5 cm; ascensore dove necessario (DM 236 §8.1.13)",
     "livelli: accessibilità | visitabilità | adattabilità secondo destinazione",
 ]
+# The DM 236/89 lengths, converted for imperial users.
+DM236_LENGTHS = (("0,80 m", 0.80), ("0,90 m", 0.90), ("1,00 m", 1.00),
+                 ("Ø 1,50 m", 1.50), ("2,5 cm", 0.025))
+
+
+def imperial_note() -> str:
+    """Prompt addendum for imperial users: same legal limits, also in ft-in."""
+    conv = "; ".join(f"{label} = {fmt_ft_in(m)}" for label, m in DM236_LENGTHS)
+    return (
+        "\n\nUNITÀ: l'utente lavora in piedi/pollici. Il limite di legge resta quello "
+        f"metrico del DM 236/89; conversioni: {conv}. Se il documento usa piedi/pollici, "
+        "converti in metri prima del confronto. In ogni 'reason' riporta la misura in "
+        "metri con la conversione in piedi/pollici tra parentesi."
+    )
 
 _EXTRACT_SYSTEM = (
     "Sei un assistente per la conformità all'accessibilità (L.13/1989, DM "
@@ -67,6 +85,7 @@ async def verify_accessibilita(
     *,
     language: str = "it",
     max_chars: int = 60_000,
+    units: str = METRIC,
 ) -> AccessibilitaReport:
     """Adversarial accessibility check (L.13/89 · DM 236/89). Debits credits."""
     text = extract_text(document_path)
@@ -87,7 +106,8 @@ async def verify_accessibilita(
 
     refutation = await gateway.generate_text(
         "STRUTTURA ESTRATTA:\n\n" + json.dumps(structure, ensure_ascii=False)
-        + "\n\nParametri prescrittivi DM 236/89: " + ", ".join(DM236_PARAMS),
+        + "\n\nParametri prescrittivi DM 236/89: " + ", ".join(DM236_PARAMS)
+        + (imperial_note() if units == IMPERIAL else ""),
         role="verifier", system=_REFUTE_SYSTEM, max_tokens=2000,
         language=language, operation_type="verify:accessibilita:refute",
     )

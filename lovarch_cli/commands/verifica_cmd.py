@@ -107,16 +107,18 @@ def dati_modello_command(
     (deterministico, gratis). Segnala quantità a mq impossibili vs il modello."""
     from lovarch_cli.ai import LovarchAiGateway
     from lovarch_cli.auth.session import LovarchSession
+    from lovarch_cli.units import IMPERIAL, resolve_cli_units, sqft
     from lovarch_cli.verify.dati_modello import DatiModelloError, verify_dati_modello
 
     session = LovarchSession.load()
     if session is None:
         not_authenticated()
         raise typer.Exit(1)
+    units = resolve_cli_units(session)
 
     try:
         report = asyncio.run(verify_dati_modello(
-            LovarchAiGateway(session), str(computo), cad))
+            LovarchAiGateway(session), str(computo), cad, units=units))
     except DatiModelloError as exc:
         err_console.print(f"[red]✗ {exc}[/red]")
         raise typer.Exit(1)
@@ -124,7 +126,11 @@ def dati_modello_command(
     table = Table(title=f"verifica dati-modello — {computo.name}", header_style="bold gold1")
     table.add_column("Metrica", style="cyan")
     table.add_column("Valore", justify="right")
-    table.add_row("Superficie modello (mq)", str(report.stats.get("superficie_modello_mq", "—")))
+    surface = report.stats.get("superficie_modello_mq")
+    if units == IMPERIAL and isinstance(surface, (int, float)):
+        table.add_row("Superficie modello (sq ft)", f"{sqft(surface):,.0f}")
+    else:
+        table.add_row("Superficie modello (mq)", str(report.stats.get("superficie_modello_mq", "—")))
     table.add_row("Ambienti modello", str(report.stats.get("ambienti_modello", "—")))
     table.add_row("Voci computo", str(report.stats.get("voci_computo", "—")))
     console.print(table)
@@ -177,8 +183,10 @@ def pratica_command(
     raise typer.Exit(0 if report.verdict == "PASS" else (2 if report.verdict == "CONCERNS" else 1))
 
 
-def _run_adversarial_verify(verify_fn, documento, tipo_label, language, tipo_value=None):
-    """Shared runner for the adversarial verifiers (sicurezza/accessibilità)."""
+def _run_adversarial_verify(verify_fn, documento, tipo_label, language, tipo_value=None,
+                            with_units=False):
+    """Shared runner for the adversarial verifiers (sicurezza/accessibilità).
+    ``with_units`` passes the user's unit (LV-259 F6) to verifiers that quote sizes."""
     from lovarch_cli.ai import LovarchAiGateway
     from lovarch_cli.auth.session import LovarchSession
     from lovarch_cli.i18n import current_lang
@@ -188,9 +196,15 @@ def _run_adversarial_verify(verify_fn, documento, tipo_label, language, tipo_val
     if session is None:
         not_authenticated(tipo_label)
         raise typer.Exit(1)
+    extra = {}
+    if with_units:
+        from lovarch_cli.units import resolve_cli_units
+
+        extra["units"] = resolve_cli_units(session)
     try:
         report = asyncio.run(verify_fn(
             LovarchAiGateway(session), str(documento), language=language or current_lang(),
+            **extra,
         ))
     except NormativaError as exc:
         err_console.print(f"[red]✗ {exc}[/red]"); raise typer.Exit(1)
@@ -227,7 +241,8 @@ def accessibilita_command(
 ) -> None:
     """Verifica adversarial accessibilità (L.13/89 · DM 236/89 · 2 modelli · crediti)."""
     from lovarch_cli.verify import verify_accessibilita
-    _run_adversarial_verify(verify_accessibilita, documento, "verifica accessibilità", language)
+    _run_adversarial_verify(verify_accessibilita, documento, "verifica accessibilità", language,
+                            with_units=True)
 
 
 @verifica_app.command("strutturale")
