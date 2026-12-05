@@ -220,3 +220,21 @@ def test_room_size_keys():
     w, _ = room_size_m({"width": 4}, METRIC)
     assert w == 4.0
     assert room_size_m({}, IMPERIAL, default_m=3.048) == (3.048, 3.048)
+
+
+def test_help_documents_imperial_input(monkeypatch):
+    """D-170: the --help a US user reads shows how to type feet / sq ft."""
+    for var in ("LOVARCH_NO_SKILLS_SYNC", "LOVARCH_NO_AGENTS_SYNC", "LOVARCH_NO_UPDATE_CHECK"):
+        monkeypatch.setenv(var, "1")
+    monkeypatch.setenv("COLUMNS", "200")
+    from lovarch_cli.cli import app
+
+    def help_of(*args):
+        r = CliRunner().invoke(app, [*args, "--help"], env={"COLUMNS": "200"})
+        assert r.exit_code == 0, r.output
+        return r.output
+
+    assert "--units" in help_of() and "imperial" in help_of()
+    assert "--sqft" in help_of("crea", "progetto")
+    assert "width_ft" in help_of("cad", "genera")
+    assert "9 ft" in help_of("cad", "ifc")
