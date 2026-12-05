@@ -238,3 +238,11 @@ def test_help_documents_imperial_input(monkeypatch):
     assert "--sqft" in help_of("crea", "progetto")
     assert "width_ft" in help_of("cad", "genera")
     assert "9 ft" in help_of("cad", "ifc")
+
+
+def test_fmt_sqft_rounds_half_up_without_float_noise():
+    from lovarch_cli.units import M_PER_FT
+
+    assert fmt_sqft(16.5 * M_PER_FT * 13 * M_PER_FT) == "215 sq ft"   # 214.5
+    assert fmt_sqft(13 * M_PER_FT * 11.5 * M_PER_FT) == "150 sq ft"   # 149.5
+    assert fmt_sqft(0) == "0 sq ft"

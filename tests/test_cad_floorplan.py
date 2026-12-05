@@ -71,9 +71,9 @@ def test_imperial_plan_in_inches_with_sqft(tmp_path):
     assert doc.header["$DIMLFAC"] == 1.0     # not ezdxf's metres→cm 100
     style = doc.dimstyles.get("Standard")
     assert style.dxf.dimlunit == 4 and style.dxf.dimdec == 4
-    assert "SOGGIORNO 162 sq ft" in texts
+    assert "SOGGIORNO 163 sq ft" in texts      # 162.5 rounds half up
     assert "CUCINA 100 sq ft" in texts
-    assert "SUPERFICIE: 262 sq ft" in texts
+    assert "SUPERFICIE: 263 sq ft" in texts
     assert "0        16 ft" in texts
     assert 'SCALA: 1/8" = 1\'-0"' in texts
     assert not any(" mq" in t for t in texts)

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import os
 import re
+from decimal import ROUND_HALF_UP, Decimal
 from fractions import Fraction
 from typing import Any
 
@@ -148,8 +149,12 @@ def sqft(m2: float) -> float:
 
 
 def fmt_sqft(m2: float) -> str:
-    """m² → «1,076 sq ft» (intero, separatore delle migliaia all'americana)."""
-    return f"{sqft(m2):,.0f} sq ft"
+    """m² → «1,076 sq ft» (intero, separatore delle migliaia all'americana).
+
+    Mezzo piede quadrato arrotonda in su (16'-6" × 13'-0" = 214.5 → 215), dopo
+    aver tolto il rumore della conversione (214.4999999 non deve dare 214)."""
+    value = Decimal(str(round(sqft(m2), 6))).quantize(Decimal(1), rounding=ROUND_HALF_UP)
+    return f"{value:,} sq ft"
 
 
 # ── Ingresso ───────────────────────────────────────────────────────────────────
