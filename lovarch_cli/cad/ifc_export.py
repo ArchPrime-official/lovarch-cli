@@ -14,6 +14,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from lovarch_cli.cad.floorplan import STANDARD_ROOMS, _norm_label
+from lovarch_cli.units import METRIC, room_size_m
 
 WALL_THICKNESS = 0.15
 CEILING_HEIGHT = 2.70
@@ -52,11 +53,14 @@ def generate_ifc(
     project_name: str = "Progetto Lovarch",
     storey_name: str = "Piano Terra",
     height_m: float = CEILING_HEIGHT,
+    units: str = METRIC,
 ) -> IfcResult:
     """Generate an IFC4 model with one IfcSpace per room + perimeter walls.
 
     Rooms are packed left-to-right in a single strip — the same layout the DXF
     floorplan uses, so `cad genera` and `cad ifc` describe the SAME building.
+    Rooms may come in feet (width_ft/height_ft, see `units.room_size_m`); the
+    IFC itself is always SI (viewers convert it for imperial users).
     """
     _require_ifcopenshell()
     import ifcopenshell
@@ -100,8 +104,7 @@ def generate_ifc(
 
     for spec in specs:
         label = _norm_label(str(spec.get("name", "")))
-        w = float(spec.get("width_m", 3.0))
-        d = float(spec.get("height_m", 3.0))  # depth in plan (same key as DXF)
+        w, d = room_size_m(spec, units)  # d = depth in plan (same key as DXF)
 
         space = ifcopenshell.api.run(
             "root.create_entity", model, ifc_class="IfcSpace", name=label,

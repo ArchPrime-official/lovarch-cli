@@ -228,9 +228,15 @@ def view_command(
 @cad_app.command("ifc")
 def ifc_command(
     output: str = typer.Option("modello.ifc", "--output", "-o", help="File IFC di destinazione."),
-    rooms_json: str = typer.Option(None, "--rooms", help="JSON degli ambienti [{name,width_m,height_m},…] (default: appartamento tipo)."),
+    rooms_json: str = typer.Option(
+        None, "--rooms",
+        help="JSON degli ambienti [{name,width_m,height_m},…] o in piedi [{name,width_ft,height_ft},…] (default: appartamento tipo).",
+    ),
     project_name: str = typer.Option("Progetto Lovarch", "--project-name", help="Nome del progetto IFC."),
-    height: float = typer.Option(2.7, "--height", help="Altezza interpiano (m)."),
+    height: str = typer.Option(
+        None, "--height",
+        help="Altezza interpiano: 2.7 (m) · 270 cm · 9 ft · 8'6\" (numero nudo nella tua unità; default 2.70 m).",
+    ),
 ) -> None:
     """Esporta un modello BIM IFC4 REALE (IfcSpace per ambiente + pareti).
 
@@ -239,7 +245,18 @@ def ifc_command(
     """
     import json as _json
 
-    from lovarch_cli.cad.ifc_export import IfcExportError, generate_ifc
+    from lovarch_cli.cad.ifc_export import CEILING_HEIGHT, IfcExportError, generate_ifc
+    from lovarch_cli.units import IMPERIAL, fmt_ft_in, fmt_sqft, parse_length_m, resolve_cli_units
+
+    units = resolve_cli_units()
+    imperial = units == IMPERIAL
+    height_m = CEILING_HEIGHT
+    if height is not None:
+        try:
+            height_m = parse_length_m(height, default="ft" if imperial else "m")
+        except ValueError as exc:
+            err_console.print(f"[red]✗ --height: {exc}[/red]")
+            raise typer.Exit(2)
 
     rooms = None
     if rooms_json:
@@ -250,11 +267,17 @@ def ifc_command(
             raise typer.Exit(2)
 
     try:
-        r = generate_ifc(output, rooms=rooms, project_name=project_name, height_m=height)
+        r = generate_ifc(output, rooms=rooms, project_name=project_name, height_m=height_m,
+                         units=units)
     except IfcExportError as exc:
         err_console.print(f"[red]✗ {exc}[/red]")
         raise typer.Exit(1)
 
     console.print(f"[green]✓[/green] IFC4 generato: {r.path}")
-    console.print(f"  Spazi: {r.spaces} · Pareti: {r.walls} · Superficie: {r.total_area_m2} mq")
+    if imperial:
+        area = sum(x["width_m"] * x["height_m"] for x in r.rooms)
+        console.print(f"  Spazi: {r.spaces} · Pareti: {r.walls} · Superficie: {fmt_sqft(area)}"
+                      f" · Altezza: {fmt_ft_in(height_m)}")
+    else:
+        console.print(f"  Spazi: {r.spaces} · Pareti: {r.walls} · Superficie: {r.total_area_m2} mq")
     console.print("[dim]Apri in un viewer BIM o carica nel viewer Autodesk: lovarch cad view " + r.path + "[/dim]")
