@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.13.0] — 2026-12-05
+
 ### Added
 - **Unità imperiali (piedi/pollici, sq ft).** Chi sceglie «Imperiale» nel profilo Lovarch ora legge e digita in piedi, pollici e ft² anche nel CLI; il dato salvato resta metrico (si converte solo all'ingresso e all'uscita). Con il metrico non cambia niente.
   - Flag globale **`--units metric|imperial`** (come `--lang`) e `LOVARCH_UNITS`; senza flag vale la preferenza del profilo (`cli-user-context`), senza login il metrico.
