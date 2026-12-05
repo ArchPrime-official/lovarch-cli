@@ -9,6 +9,11 @@ from typer.testing import CliRunner
 from lovarch_cli.ai import AiTextResult
 from lovarch_cli.verify.dati_modello import _is_area_voce, _is_sqft_voce, verify_dati_modello
 
+def flat(result) -> str:
+    """CLI output with Rich's line wrapping undone (it depends on the terminal width)."""
+    return " ".join(result.output.split())
+
+
 
 class _DataGw:
     def __init__(self, surface=80):
@@ -89,7 +94,7 @@ def test_cmd_dati_modello_metric(tmp_path, _logged_in, monkeypatch):
     monkeypatch.setattr("lovarch_cli.units.resolve_cli_units", lambda session=None: "metric")
     path = _computo(tmp_path, [{"descrizione": "Pavimento", "quantita": 70, "unita": "mq"}])
     r = CliRunner().invoke(verifica_cmd.verifica_app, ["dati-modello", path, "--cad", "c"])
-    assert "Superficie modello (mq)" in r.output and "80" in r.output
+    assert "Superficie modello (mq)" in flat(r) and "80" in flat(r)
     assert r.exit_code == 0, r.output
 
 
@@ -99,8 +104,8 @@ def test_cmd_dati_modello_imperial(tmp_path, _logged_in, monkeypatch):
     monkeypatch.setattr("lovarch_cli.units.resolve_cli_units", lambda session=None: "imperial")
     path = _computo(tmp_path, [{"descrizione": "Flooring", "quantita": 2000, "unita": "sf"}])
     r = CliRunner().invoke(verifica_cmd.verifica_app, ["dati-modello", path, "--cad", "c"])
-    assert "Superficie modello (sq ft)" in r.output and "861" in r.output
-    assert "2,000 sq ft dichiarati" in r.output
+    assert "Superficie modello (sq ft)" in flat(r) and "861" in flat(r)
+    assert "2,000 sq ft dichiarati" in flat(r)
     assert r.exit_code == 1  # REJECT
 
 

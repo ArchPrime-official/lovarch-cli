@@ -6,6 +6,11 @@ import pytest
 
 from lovarch_cli.ai import AiGatewayError, LovarchAiGateway
 
+def flat(result) -> str:
+    """CLI output with Rich's line wrapping undone (it depends on the terminal width)."""
+    return " ".join(result.output.split())
+
+
 
 class _FakeSession:
     """Records the last request and returns a canned httpx.Response."""
@@ -125,14 +130,14 @@ def test_crea_progetto_mq_unchanged(monkeypatch):
     r, sent = _invoke_progetto(monkeypatch, ["--mq", "80"])
     assert r.exit_code == 0, r.output
     assert sent["square_meters"] == 80.0
-    assert "sq ft" not in r.output
+    assert "sq ft" not in flat(r)
 
 
 def test_crea_progetto_sqft_is_saved_in_m2(monkeypatch):
     r, sent = _invoke_progetto(monkeypatch, ["--sqft", "860"])
     assert r.exit_code == 0, r.output
     assert sent["square_meters"] == 79.9          # 860 / 10.7639, cm² precision
-    assert "860 sq ft" in r.output and "79.9 m²" in r.output
+    assert "860 sq ft" in flat(r) and "79.9 m²" in flat(r)
 
 
 def test_crea_progetto_mq_with_sqft_text(monkeypatch):
@@ -166,15 +171,15 @@ def _invoke_dati_progetto(monkeypatch, square_meters):
 def test_dati_progetto_metric_unchanged(monkeypatch):
     monkeypatch.setattr("lovarch_cli.units.resolve_cli_units", lambda: "metric")
     r = _invoke_dati_progetto(monkeypatch, 80)
-    assert "villa 80mq · cliente Rossi" in r.output
+    assert "villa 80mq · cliente Rossi" in flat(r)
     r = _invoke_dati_progetto(monkeypatch, None)
-    assert "villa mq · cliente Rossi" in r.output
+    assert "villa mq · cliente Rossi" in flat(r)
 
 
 def test_dati_progetto_imperial_shows_sqft(monkeypatch):
     monkeypatch.setattr("lovarch_cli.units.resolve_cli_units", lambda: "imperial")
     r = _invoke_dati_progetto(monkeypatch, 79.9)
     assert r.exit_code == 0, r.output
-    assert "villa 860 sq ft · cliente Rossi" in r.output
+    assert "villa 860 sq ft · cliente Rossi" in flat(r)
     r = _invoke_dati_progetto(monkeypatch, "n/d")   # garbage stays as it was
-    assert "n/dmq" in r.output
+    assert "n/dmq" in flat(r)

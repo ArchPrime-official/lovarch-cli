@@ -11,6 +11,11 @@ from lovarch_cli.commands import cad_cmd
 
 runner = CliRunner()
 
+def flat(result) -> str:
+    """CLI output with Rich's line wrapping undone (it depends on the terminal width)."""
+    return " ".join(result.output.split())
+
+
 
 @pytest.fixture(autouse=True)
 def _no_session(monkeypatch):
@@ -23,9 +28,9 @@ def test_genera_metric_terminal_unchanged(tmp_path):
     out = tmp_path / "m.dxf"
     r = runner.invoke(cad_cmd.cad_app, ["genera", "-o", str(out), "--no-verifica"])
     assert r.exit_code == 0, r.output
-    assert "L (m)" in r.output and "5.00" in r.output
-    assert "mq · 9 layer ISO" in r.output
-    assert "sq ft" not in r.output
+    assert "L (m)" in flat(r) and "5.00" in flat(r)
+    assert "mq · 9 layer ISO" in flat(r)
+    assert "sq ft" not in flat(r)
 
 
 def test_genera_imperial_terminal_and_rooms_in_feet(tmp_path):
@@ -39,11 +44,11 @@ def test_genera_imperial_terminal_and_rooms_in_feet(tmp_path):
     out = tmp_path / "i.dxf"
     r = runner.invoke(cad_cmd.cad_app, ["genera", "--rooms", str(rooms), "-o", str(out)])
     assert r.exit_code == 0, r.output
-    assert "L (ft-in)" in r.output
-    assert "16'-0\"" in r.output and "12'-6\"" in r.output and "6'-6\"" in r.output
-    assert "252 sq ft" in r.output          # 200 + 52
-    assert " mq" not in r.output
-    assert "verifica misure" in r.output
+    assert "L (ft-in)" in flat(r)
+    assert "16'-0\"" in flat(r) and "12'-6\"" in flat(r) and "6'-6\"" in flat(r)
+    assert "252 sq ft" in flat(r)          # 200 + 52
+    assert " mq" not in flat(r)
+    assert "verifica misure" in flat(r)
     import ezdxf
 
     doc = ezdxf.readfile(str(out))
@@ -62,7 +67,7 @@ def test_genera_uses_profile_unit(monkeypatch, tmp_path):
     monkeypatch.setattr("lovarch_cli.units.resolve_cli_units", fake_resolve)
     r = runner.invoke(cad_cmd.cad_app, ["genera", "-o", str(tmp_path / "p.dxf"), "--no-verifica"])
     assert r.exit_code == 0, r.output
-    assert seen["called"] and "sq ft" in r.output
+    assert seen["called"] and "sq ft" in flat(r)
 
 
 def test_genera_brief_imperial_asks_feet(monkeypatch, tmp_path):
@@ -91,7 +96,7 @@ def test_genera_brief_imperial_asks_feet(monkeypatch, tmp_path):
                                         "-o", str(tmp_path / "b.dxf"), "--no-verifica"])
     assert r.exit_code == 0, r.output
     assert "PIEDI" in calls["system"] and "width_ft" in calls["system"]
-    assert "20'-0\"" in r.output and "300 sq ft" in r.output and "crediti: 4" in r.output
+    assert "20'-0\"" in flat(r) and "300 sq ft" in flat(r) and "crediti: 4" in flat(r)
 
 
 # ── cad ifc (D-160/D-161) ─────────────────────────────────────────────────────
@@ -114,7 +119,7 @@ def test_ifc_metric_unchanged(monkeypatch, tmp_path):
     r = runner.invoke(cad_cmd.cad_app, ["ifc", "-o", str(tmp_path / "m.ifc"), "--height", "3"])
     assert r.exit_code == 0, r.output
     assert spy.kw["height_m"] == 3.0 and spy.kw["units"] == "metric"
-    assert "Superficie: 19.3 mq" in r.output
+    assert "Superficie: 19.3 mq" in flat(r)
 
     r = runner.invoke(cad_cmd.cad_app, ["ifc", "-o", str(tmp_path / "d.ifc")])
     assert spy.kw["height_m"] == 2.7
@@ -128,14 +133,14 @@ def test_ifc_imperial_height_in_feet_and_sqft(monkeypatch, tmp_path):
     assert r.exit_code == 0, r.output
     assert spy.kw["height_m"] == pytest.approx(2.7432)  # bare 9 = 9 ft for imperial
     assert spy.kw["units"] == "imperial"
-    assert "Superficie: 208 sq ft" in r.output and "Altezza: 9'-0\"" in r.output
-    assert " mq" not in r.output
+    assert "Superficie: 208 sq ft" in flat(r) and "Altezza: 9'-0\"" in flat(r)
+    assert " mq" not in flat(r)
 
     r = runner.invoke(cad_cmd.cad_app, ["ifc", "--height", "8'6\""])
     assert spy.kw["height_m"] == pytest.approx(102 * 0.0254)
 
     r = runner.invoke(cad_cmd.cad_app, ["ifc", "--height", "alto"])
-    assert r.exit_code == 2 and "--height" in r.output
+    assert r.exit_code == 2 and "--height" in flat(r)
 
 
 def test_ifc_export_accepts_feet(tmp_path):
